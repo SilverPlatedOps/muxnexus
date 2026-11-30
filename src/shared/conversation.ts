@@ -34,6 +34,8 @@ export interface CardOption {
   secondary?: boolean;
   /** Choosing it asks for the user's words ("No, and tell Claude what to do differently"). */
   takesText?: boolean;
+  /** A multi-select question's row: whether it is ticked. Choosing it ticks or unticks it. */
+  checked?: boolean;
 }
 
 /** A dialog the agent is waiting on, read from its pane. */
@@ -49,6 +51,8 @@ export interface Card {
   fingerprint: string;
   /** Which of several questions is on screen. */
   question?: { at: number; of: number };
+  /** A question that takes any number of answers: its rows tick, and option 0 (Next, or Submit on the last) moves on. */
+  multiSelect?: true;
   /** The option the agent's screen highlights, where a move to another row starts. Not part of the fingerprint. */
   selected?: number;
 }

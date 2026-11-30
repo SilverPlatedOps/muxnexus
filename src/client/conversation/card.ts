@@ -126,7 +126,9 @@ export function createWaitingCard(deps: CardDeps): WaitingCard {
   }
 
   function optionButton(o: CardOption, cls: string): HTMLButtonElement {
-    const b = button(cls, o.label);
+    // A multi-select row shows its tick; a tap ticks or unticks it.
+    const b = button(cls, o.checked === undefined ? o.label : `${o.checked ? "☑" : "☐"} ${o.label}`);
+    if (o.checked !== undefined) b.setAttribute("aria-pressed", String(o.checked));
     // As text, under the label: it comes from the agent's screen.
     if (o.description) b.append(el("span", "conv-card-desc", o.description));
     b.onclick = () => (o.takesText ? openField(o) : answer(o));
@@ -168,7 +170,8 @@ export function createWaitingCard(deps: CardDeps): WaitingCard {
   function head(agent: AgentKind | null | undefined, card: Card | null): HTMLElement {
     const who = agent ? AGENT_NAME[agent] : "The agent";
     const of = card?.question && card.question.of > 1 ? ` · question ${card.question.at} of ${card.question.of}` : "";
-    return el("div", "conv-card-meta", card ? `${who} asks${of}` : `${who} is waiting`);
+    const any = card?.multiSelect ? " · pick any" : "";
+    return el("div", "conv-card-meta", card ? `${who} asks${of}${any}` : `${who} is waiting`);
   }
 
   let agentShown: AgentKind | null | undefined;
@@ -186,9 +189,11 @@ export function createWaitingCard(deps: CardDeps): WaitingCard {
     const { primary, secondary } = cardButtons(card);
     const choices = el("div", "conv-card-choices");
     const main = el("div", "conv-card-buttons");
-    // A question's answers are equals; a decision (allow, approve, submit) has a main button.
+    // A question's answers are equals; a decision (allow, approve, submit) has a main button, as a multi-select
+    // question's Next (or Submit) does.
     const decision = !card.question;
-    primary.forEach((o, i) => main.append(optionButton(o, `conv-card-btn${decision && i === 0 ? " main" : ""}`)));
+    const isMain = (o: CardOption, i: number) => (card.multiSelect ? o.index === 0 : decision && i === 0);
+    primary.forEach((o, i) => main.append(optionButton(o, `conv-card-btn${isMain(o, i) ? " main" : ""}`)));
     choices.append(main);
     if (secondary.length > 0) {
       const more = el("div", "conv-card-buttons quiet");

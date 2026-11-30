@@ -7,7 +7,6 @@ import type { AgentState } from "../../shared/protocol";
 import { believedState, type Tmux, type WindowAgentInfo } from "../tmux";
 import { adapterFor, type KeyPlan } from "./adapter";
 import { fingerprint, paneLines, rowKey, type PaneRead } from "./pane";
-import { readPage } from "./reader";
 
 export type { KeyPlan } from "./adapter";
 
@@ -263,14 +262,10 @@ export async function answer(
   const b = bound(windowId, info);
   const words = cleanText(text ?? "");
   const hasText = words.trim() !== "";
-  // Before the pane, so the pane is read right before the keys go.
-  const multi = info.kind === "claude" && (await pendingQuestionMulti("claude", info.conversation?.transcriptPath ?? "").catch(() => true));
   const chosen: { plan?: KeyPlan } = {};
   const keyed = await guarded(tmux, b, onPane(info.kind, (r) => {
     const card = r.dialog;
     if (!card || card.fingerprint !== fingerprint) return "prompt-changed";
-    // The pane shows one question at a time: a multi-select one later in the call would be met half-answered (Decision 4).
-    if (card.kind === "question" && multi) return "waiting";
     chosen.plan = adapter.keysFor(card, option, hasText) ?? undefined;
     return chosen.plan ? { write: { keys: chosen.plan.keys } } : "prompt-changed";
   }));
@@ -286,7 +281,7 @@ export async function answer(
     if (!pasted.ok) return pasted;
     // The words are in now: a refusal from here says so. (A long note can scroll a near-full-screen dialog's top away.)
     const entered = await guarded(tmux, b, onPane(info.kind, (x) =>
-      inField(x) && adapter.shows(x.field!.text, words) ? { write: { keys: ["Enter"] } } : "wait"), { ms: REDRAW_MS, every: REDRAW_POLL_MS, wordsIn: true });
+      inField(x) && adapter.shows(x.field!.text, words) ? { write: { keys: [plan.text === "paste-then-up" ? "Up" : "Enter"] } } : "wait"), { ms: REDRAW_MS, every: REDRAW_POLL_MS, wordsIn: true });
     if (!entered.ok) return entered;
   }
   if (plan.followUp) {
@@ -429,24 +424,4 @@ export async function pressKey(
   const b: Bound = info ? bound(windowId, info) : { windowId, pane, agent: false, conversation: null };
   const pressed = await guarded(tmux, b, (ansi) => (screenToken(windowId, pane, info, ansi) === token ? { write: { keys: [key] } } : "prompt-changed"));
   return pressed.ok ? { screen: await settled(tmux, windowId) } : { screen: await settled(tmux, windowId), error: "prompt-changed" };
-}
-
-/**
- * Whether the newest unanswered AskUserQuestion in the transcript's last page
- * has a multi-select question: such a call is answered on Screen, card by
- * card being only for single-select. An input that can't be read counts as one, and so does none found: this
- * is asked only while the pane shows a question, so a transcript not naming it proves nothing.
- */
-export async function pendingQuestionMulti(kind: AgentKind, transcriptPath: string): Promise<boolean> {
-  if (kind !== "claude") return false;
-  const { items } = await readPage(kind, transcriptPath, {});
-  const answered = new Set(items.flatMap((i) => (i.kind === "step-result" || (i.kind === "step" && i.result) ? [i.id] : [])));
-  const step = items.findLast((i) => i.kind === "step" && i.tool === "AskUserQuestion" && !answered.has(i.id));
-  if (!step || step.kind !== "step") return true;
-  try {
-    const questions: unknown = JSON.parse(step.input)?.questions;
-    return !Array.isArray(questions) || questions.some((q) => q?.multiSelect === true);
-  } catch {
-    return true;
-  }
 }

@@ -8,7 +8,8 @@ import { codexAdapter } from "./codex";
 import type { PaneLine, PaneRead } from "./pane";
 
 /** What answering takes: keys, optionally the user's text pasted then Enter, optionally a follow-up message once the pane is idle again. */
-export interface KeyPlan { keys: string[]; text?: "paste-then-enter"; followUp?: boolean }
+/** `paste-then-up`: the field is left with Up once its words show (a multi-select question's: Enter would untick it). */
+export interface KeyPlan { keys: string[]; text?: "paste-then-enter" | "paste-then-up"; followUp?: boolean }
 
 export interface ConvAdapter {
   kind: AgentKind;

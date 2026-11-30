@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Aditya Wirya Darma. Additional terms: see NOTICE.
 
-import type { Card, ConvItem, StepResult } from "../../shared/conversation";
+import type { Card, CardOption, ConvItem, StepResult } from "../../shared/conversation";
 import type { ConvAdapter, KeyPlan } from "./adapter";
 import { afterHeader, clip, inputText, peerOf, plain, stepSummary, textOf } from "./items";
 import {
@@ -151,6 +151,11 @@ const QUESTION_FIELD_FOOTER = "Enter to select · Tab/Arrow keys to navigate · 
 const ONE_QUESTION_FOOTER = "Enter to select · ↑/↓ to navigate · Esc to cancel";
 const ONE_QUESTION_FIELD_FOOTER = "Enter to select · ↑/↓ to navigate · ctrl+g to edit in Vim · Esc to cancel";
 const QUESTION_OTHER = "Type something.";
+/** A multi-select question's rows (2.1.332): `[ ] apple`, `[✔] apple` once ticked; its own field reads without the period. */
+const CHECKBOX = /^\[([ ✔])\] /u;
+const MULTI_OTHER = "Type something";
+/** The unnumbered row under a multi-select question's field: Next, or Submit on the call's last question. */
+const MULTI_DONE = /^(Next|Submit)$/u;
 const PLAN_FOOTER = "ctrl+g to edit in Vim · ";
 const PLAN_FEEDBACK = "Tell Claude what to change";
 const PLAN_HINT = "shift+tab to approve with this feedback";
@@ -360,7 +365,11 @@ function questionHeader(lines: PaneLine[], texts: string[], last: number, footer
   }
   if (footer === (field ? ONE_QUESTION_FIELD_FOOTER : ONE_QUESTION_FOOTER)) {
     const bar = findRowBack(texts, (t) => CHIP.test(t), last);
-    return bar >= 0 && isChip(lines, texts, bar) ? { bar, at: 1, of: 1 } : null;
+    if (bar >= 0 && isChip(lines, texts, bar)) return { bar, at: 1, of: 1 };
+    // A multi-select one keeps the tab bar, with its one question and Submit, under the dialog's rule.
+    const tabsAt = findRowBack(texts, isTabBar, last);
+    const tabs = tabsAt > 0 && rule(texts[tabsAt - 1]!) ? tabBar(lines[tabsAt]!) : null;
+    return tabs && tabs.length === 2 && tabs[0]!.lit ? { bar: tabsAt, at: 1, of: 1 } : null;
   }
   return null;
 }
@@ -377,9 +386,11 @@ function question(lines: PaneLine[], texts: string[], field = false): Read | nul
   // A title wrapped in a narrow pane wears a `│ ` on each row, as a command's description does.
   const quoted = texts.slice(bar + 1, first).filter((t) => !blank(t)).every((t) => t.startsWith("│ "));
   const title = block(texts, bar + 1, first, 0).split("\n").map((t) => (quoted ? t.replace(/^│ /u, "") : t)).join("\n");
+  // A multi-select question's rows carry a checkbox, and its field has Next (or Submit) under it.
+  const multi = CHECKBOX.test(optionRow(texts[first]!, "❯")?.label ?? "");
   // Under each option its description, indented to the label; a rule sets "Chat about this" apart. Focused, the field
-  // of "Type something." runs down to that rule, over the last option on screen.
-  const fieldTo = field ? findRowBack(texts, option, last) - 1 : undefined;
+  // of "Type something." runs down to that rule (a multi-select one's to its Next), over the last option on screen.
+  const fieldTo = field ? findRowBack(texts, option, last) - (multi ? 2 : 1) : undefined;
   const scan = scanOptions(texts, first, "❯", (t, prev) => rule(t) || (!blank(t) && indentOf(t) >= prev.labelAt), fieldTo);
   if (!title || !scan || nextFilled(texts, scan.end, last) >= 0) return null;
   const opts = scan.options;
@@ -389,19 +400,14 @@ function question(lines: PaneLine[], texts: string[], field = false): Read | nul
   // With "Type something." selected its text field has focus: a digit would be typed, not chosen.
   // Focused, it shows the user's words (its placeholder until there are some).
   if (other.selected !== field) return null;
-  const labels = opts.map((o) => (field && o === other ? QUESTION_OTHER : o.label));
-  if (labels[labels.length - 2] !== QUESTION_OTHER) return null;
   const inField = (row: number) => !!scan.field && row >= scan.field.from && row < scan.field.to;
   const rules = texts.slice(first, scan.end).flatMap((t, k) => (rule(t) && !inField(first + k) ? [first + k] : []));
   if (rules.length !== 1 || rules[0] !== chat.row - 1) return null;
-  // Multi-select rows carry a checkbox: not a card in this version (Decision 4).
-  if (labels.some((l) => /^\[.\] /u.test(l))) return null;
-  // Each answer's description: the rows under it up to the next one, wrapped rows joined (read off the pane only).
-  const descriptions = opts.map((o, k) => {
-    const rows: string[] = [];
-    for (let i = o.row + 1; i < (opts[k + 1]?.row ?? scan.end); i++) if (!blank(texts[i]!) && !rule(texts[i]!) && !inField(i)) rows.push(texts[i]!.trim());
-    return rows.join(" ");
-  });
+  const done = multi ? chat.row - 2 : -1;
+  if (multi) return multiQuestion(lines, texts, { title, at, of, opts, done, inField, end: scan.end, field: field ? scan.field : undefined });
+  const labels = opts.map((o) => (field && o === other ? QUESTION_OTHER : o.label));
+  if (labels[labels.length - 2] !== QUESTION_OTHER || labels.some((l) => CHECKBOX.test(l))) return null;
+  const descriptions = describe(texts, opts, scan.end, inField);
   const options = opts.map((o, k) => cardOption(o, { label: labels[k], description: descriptions[k], secondary: o === chat, takesText: o === other }));
   // A changed description is another prompt, as a changed label is.
   const said = options.flatMap((o) => [o.label, o.description ?? ""]);
@@ -409,6 +415,54 @@ function question(lines: PaneLine[], texts: string[], field = false): Read | nul
     kind: "question", title, options, fingerprint: fingerprint([`${at}/${of}`, title, ...said]), question: { at, of }, ...highlighted(opts),
     // Its field runs down to the rule over "Chat about this".
     ...(field && scan.field ? { words: fieldWords(lines, texts, other, "", scan.field.from, scan.field.to) } : {}),
+  };
+}
+
+/** Each answer's description: the rows under it up to the next one, wrapped rows joined (read off the pane only). */
+function describe(texts: string[], opts: PaneOption[], end: number, skip: (row: number) => boolean): string[] {
+  return opts.map((o, k) => {
+    const rows: string[] = [];
+    for (let i = o.row + 1; i < (opts[k + 1]?.row ?? end); i++) if (!blank(texts[i]!) && !rule(texts[i]!) && !skip(i)) rows.push(texts[i]!.trim());
+    return rows.join(" ");
+  });
+}
+
+/**
+ * A multi-select question (measured on 2.1.332): a digit ticks or unticks its row and leaves the highlight where it
+ * is; the field's words tick it as they go in, and Up leaves it ticked (Enter would untick it). Next (Submit on the
+ * call's last question) is no numbered row: the arrows reach it, below the field. With the highlight on Next, or on
+ * the field, a digit does nothing or is typed: those screens are no card.
+ *
+ * The card: each row with whether it is ticked (in the fingerprint, so a tick is another card), the field as one
+ * that takes words while it holds none (its tick left out: the words tick it as they go in), Next or Submit as
+ * option 0, then "Chat about this".
+ */
+function multiQuestion(
+  lines: PaneLine[], texts: string[],
+  q: { title: string; at: number; of: number; opts: PaneOption[]; done: number; inField: (row: number) => boolean; end: number; field?: { from: number; to: number } },
+): Read | null {
+  const { opts, done } = q;
+  const chat = opts[opts.length - 1]!;
+  const other = opts[opts.length - 2]!;
+  const doneText = texts[done]!.trim();
+  // Next sits under the field, indented: one with the highlight on it starts `❯` and ends the scan before here.
+  if (!MULTI_DONE.test(doneText) || indentOf(texts[done]!) < 1 || done <= other.row) return null;
+  const ticks = opts.slice(0, -1).map((o) => CHECKBOX.exec(o.label));
+  if (ticks.some((m) => !m) || CHECKBOX.test(chat.label)) return null;
+  const labels = opts.slice(0, -1).map((o, k) => o.label.slice(ticks[k]![0].length));
+  // Focused, the field shows the user's words (its placeholder until there are some): it reads as it did before.
+  const empty = !!q.field || labels[labels.length - 1] === MULTI_OTHER;
+  const descriptions = describe(texts, opts, q.end, (row) => q.inField(row) || row === done);
+  const options: CardOption[] = opts.slice(0, -1).map((o, k) => (o === other && empty
+    ? cardOption(o, { label: MULTI_OTHER, takesText: true })
+    : { ...cardOption(o, { label: labels[k], description: descriptions[k] }), checked: ticks[k]![1] === "✔" }));
+  options.push({ index: 0, label: doneText }, cardOption(chat, { secondary: true }));
+  const said = options.flatMap((o) => [o.label, o.description ?? "", o.checked === undefined ? "" : o.checked ? "✔" : " "]);
+  const prefix = ticks[ticks.length - 1]![0];
+  return {
+    kind: "question", title: q.title, options, multiSelect: true, fingerprint: fingerprint([`${q.at}/${q.of}`, "multi", q.title, ...said]),
+    question: { at: q.at, of: q.of }, ...highlighted(opts),
+    ...(q.field ? { words: fieldWords(lines, texts, other, prefix, q.field.from, q.field.to) } : {}),
   };
 }
 
@@ -421,11 +475,14 @@ function review(lines: PaneLine[], texts: string[]): Card | null {
   const title = "Review your answers";
   const head = nextFilled(texts, bar + 1, last);
   if (head < 0 || texts[head]!.trim() !== title) return null;
-  const ready = findRow(texts, (t) => t.trim() === "Ready to submit your answers?", head + 1, last);
-  const first = ready < 0 ? -1 : nextFilled(texts, ready + 1, last + 1);
-  const scan = first < 0 ? null : scanOptions(texts, first, "❯");
+  // 2.1.332 no longer asks "Ready to submit your answers?" over the options: the answers run down to them.
+  // Found from the bottom: an answer of several lines may hold a `1. …` of its own.
+  const first = findRowBack(texts, (t) => optionRow(t, "❯")?.label === "Submit answers", last + 1);
+  const ready = first <= head ? -1 : findRowBack(texts, (t) => !blank(t), first);
+  const scan = ready < 0 ? null : scanOptions(texts, first, "❯");
   if (!scan || scan.end !== last + 1 || scan.options.map((o) => o.label).join("\n") !== "Submit answers\nCancel") return null;
-  const detail = block(texts, head + 1, ready, 1);
+  const asks = texts[ready]!.trim() === "Ready to submit your answers?";
+  const detail = block(texts, head + 1, asks ? ready : first, 1);
   const options = scan.options.map((o) => cardOption(o));
   return { kind: "question", title, detail, options, fingerprint: fingerprint([title, detail, ...options.map((o) => o.label)]), ...highlighted(scan.options) };
 }
@@ -507,6 +564,19 @@ function keysFor(card: Card, option: number, hasText: boolean): KeyPlan | null {
   const o = card.options.find((x) => x.index === option);
   // One key per choice: a two-digit option would be two choices.
   if (!o || option > 9) return null;
+  if (card.multiSelect && !o.secondary) {
+    // Its field and Next are reached with the arrows, the field's digit only ticking it: down from the highlight,
+    // which is on a numbered row above them (anywhere else the screen is no card). Next is the row after the field.
+    const fieldAt = Math.max(...card.options.filter((x) => !x.secondary).map((x) => x.index));
+    if (option === 0) {
+      // From Chat, below it, Down would wrap: Enter there would chat instead.
+      const moves = hasText || card.selected === undefined || card.selected > fieldAt ? null : downTo(card, fieldAt + 1);
+      return moves ? { keys: [...moves, "Enter"] } : null;
+    }
+    if (!o.takesText) return hasText ? null : { keys: [String(option)] };
+    const moves = hasText ? downTo(card, option) : null;
+    return moves ? { keys: moves, text: "paste-then-up" } : null;
+  }
   if (!hasText) {
     // A field is no choice without its words; the permission's No is (its digit says No outright).
     return o.takesText && card.kind !== "permission" ? null : { keys: [String(option)] };

@@ -211,6 +211,10 @@ test("the review step is a card of its own, with the answers as detail", () => {
     fingerprint: anyPrint,
     selected: 1,
   });
+  // 2.1.332 no longer asks "Ready to submit your answers?" over the options; a multi-select answer lists each pick.
+  expect(claude("question-review-332").dialog).toMatchObject({
+    kind: "question", title: "Review your answers", detail: "● Pick fruits\n  → cherry, apple, kiwi-lx\n● Pick a size\n  → large", selected: 1,
+  });
 });
 
 /** The capture with its last row replaced. */
@@ -224,10 +228,59 @@ const withFooter = (ansi: string, footer: string) => {
 const QUESTION_FOOTER = "Enter to select · Tab/Arrow keys to navigate · Esc to cancel";
 const ONE_QUESTION_FOOTER = "Enter to select · ↑/↓ to navigate · Esc to cancel";
 
-test("a multi-select question is not a card", () => {
-  expect(claude("question-multi")).toEqual({ dialog: null, unrecognised: true, draft: "unknown", working: false });
-  // Not even under the single-select footer: its rows carry checkboxes.
-  expect(adapterFor("claude").readPane(withFooter(raw("claude-question-multi"), QUESTION_FOOTER))).toMatchObject({ dialog: null, unrecognised: true });
+test("a multi-select question is a card of ticks, its field, Next or Submit as option 0, and Chat", () => {
+  // Captured on Claude Code 2.1.332: Fruit (multi-select) then Size, in one call.
+  const card = claude("question-multi-2").dialog!;
+  expect(card).toMatchObject({ kind: "question", multiSelect: true, title: "Pick fruits", question: { at: 1, of: 2 }, selected: 1 });
+  expect(card.options).toEqual([
+    { index: 1, label: "apple", description: "Apple", checked: false },
+    { index: 2, label: "banana", description: "Banana", checked: false },
+    { index: 3, label: "cherry", description: "Cherry", checked: false },
+    { index: 4, label: "Type something", takesText: true },
+    { index: 0, label: "Next" },
+    { index: 5, label: "Chat about this", secondary: true },
+  ]);
+  // A tick is another card.
+  const ticked = claude("question-multi-2-ticked").dialog!;
+  expect(ticked.options.filter((o) => o.checked).map((o) => o.label)).toEqual(["apple", "cherry"]);
+  expect(ticked.fingerprint).not.toBe(card.fingerprint);
+  // Words typed in the field: a row like the others, ticked, the highlight where Up left it.
+  const words = claude("question-multi-2-words").dialog!;
+  expect(words.options[3]).toEqual({ index: 4, label: "kiwi-lx", checked: true });
+  expect(words.selected).toBe(3);
+  // A call's only question: the tab bar stays, under the one-question footer; its last row is Submit.
+  const one = claude("question-multi").dialog!;
+  expect(one).toMatchObject({ multiSelect: true, question: { at: 1, of: 1 } });
+  expect(one.options.find((o) => o.index === 0)!.label).toBe("Submit");
+  expect(claude("question-multi-80col").dialog!.options.find((o) => o.index === 0)!.label).toBe("Submit");
+});
+
+test("a multi-select question with the highlight on its field or on Next is no card: a digit is typed or does nothing", () => {
+  expect(claude("question-multi-2-next")).toMatchObject({ dialog: null, unrecognised: true });
+  expect(claude("question-multi-2-next")).not.toHaveProperty("field");
+  // The field is read as the card it belongs to, as it was before the words ticked it.
+  const before = claude("question-multi-2-ticked").dialog!.fingerprint;
+  expect(claude("question-multi-2-field")).toMatchObject({ dialog: null, unrecognised: true, field: { fingerprint: before, text: "" } });
+  expect(claude("question-multi-2-text")).toMatchObject({ dialog: null, field: { fingerprint: before, text: "kiwi" } });
+});
+
+test("a multi-select question's keys: a digit ticks, its field is reached with Down, Next with Down past the field and Enter", () => {
+  const card = claude("question-multi-2").dialog!;
+  const keys = (option: number, text = false) => adapterFor("claude").keysFor(card, option, text);
+  expect(keys(2)).toEqual({ keys: ["2"] });
+  expect(keys(2, true)).toBeNull();
+  expect(keys(4)).toBeNull();
+  expect(keys(4, true)).toEqual({ keys: ["Down", "Down", "Down"], text: "paste-then-up" });
+  expect(keys(0)).toEqual({ keys: ["Down", "Down", "Down", "Down", "Enter"] });
+  expect(keys(0, true)).toBeNull();
+  // The highlight on Chat, under Next: no keys for Next.
+  expect(adapterFor("claude").keysFor({ ...card, selected: 5 }, 0, false)).toBeNull();
+  expect(keys(5)).toEqual({ keys: ["5"] });
+  // From the highlight the pane shows.
+  const words = claude("question-multi-2-words").dialog!;
+  expect(adapterFor("claude").keysFor(words, 0, false)).toEqual({ keys: ["Down", "Down", "Enter"] });
+  // Its field, holding words, is a row like the others.
+  expect(adapterFor("claude").keysFor(words, 4, false)).toEqual({ keys: ["4"] });
 });
 
 test("a dialog whose text box has focus is not a card: a digit would be typed, not chosen", () => {
@@ -681,7 +734,7 @@ test("80 columns: a plan approval with its question wrapped is a card; its feedb
   expect(adapterFor("claude").readPane(wrapped).dialog?.kind).toBe("plan");
 });
 
-test("80 columns: a question with its title and descriptions wrapped is a card without the title's `│`; multi-select is Screen's, as it is wide", () => {
+test("80 columns: a question with its title and descriptions wrapped is a card without the title's `│`; multi-select is a card too", () => {
   const card = claude("question-80col").dialog!;
   expect(card).toMatchObject({ kind: "question", question: { at: 1, of: 2 }, selected: 1 });
   expect(card.title).toBe("Which database engine should the shop-api service use for its order history\ntables in production?");
@@ -695,7 +748,7 @@ test("80 columns: a question with its title and descriptions wrapped is a card w
   const single = claude("question-single-80col").dialog!;
   expect(single.options.map((o) => o.index)).toEqual([1, 2, 3, 4]);
   expect(claudeKeys(single, 1)).toEqual(["1"]);
-  expect(claude("question-multi-80col")).toMatchObject({ dialog: null, unrecognised: true });
+  expect(claude("question-multi-80col").dialog).toMatchObject({ multiSelect: true, question: { at: 2, of: 2 } });
 });
 
 test("46 columns: Bash, Write and question dialogs wrap a path across rows and a footer over two; options keep their numbers", () => {

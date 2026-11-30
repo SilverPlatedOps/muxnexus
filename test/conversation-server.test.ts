@@ -131,7 +131,7 @@ describe("the conversation hub", () => {
       // A dialog is still a card, and a screen no reader knows still Screen.
       [claude(transcript()), "claude-bash-permission", { screen: false, card: expect.objectContaining({ kind: "permission" }) }],
       [claude(transcript()), "codex-update", { card: null, screen: true }],
-      [claude(transcript()), "claude-question-multi", { card: null, screen: true }],
+      [claude(transcript()), "claude-question-multi-2-next", { card: null, screen: true }],
     ] as const) {
       const { tmux } = fakeTmux(agent as Partial<WindowAgentInfo>, pane(fixture));
       const hub = createConversationHub({ tmux, pollMs: 1000 });
@@ -163,15 +163,14 @@ describe("the conversation hub", () => {
     }
   });
 
-  test("a question with a multi-select part shows Screen, a single-select one a card", async () => {
-    for (const [multi, want] of [[true, "screen"], [false, "question"]] as const) {
-      const { tmux } = fakeTmux(claude(asking(multi)), pane("claude-question"));
+  test("a question call with a multi-select part is a card at each of its questions", async () => {
+    for (const fixture of ["claude-question", "claude-question-multi-2"]) {
+      const { tmux } = fakeTmux(claude(asking(true)), pane(fixture));
       const hub = createConversationHub({ tmux, pollMs: 30 });
       const ws = socket();
       try {
         await hub.open(ws, "@1");
-        const c = ws.last("conv-card")!;
-        expect(c.card?.kind ?? (c.screen ? "screen" : "none")).toBe(want);
+        expect({ fixture, screen: ws.last("conv-card")!.screen, kind: ws.last("conv-card")!.card?.kind }).toEqual({ fixture, screen: false, kind: "question" });
       } finally {
         hub.stop();
       }
