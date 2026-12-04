@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { adapterFor } from "../src/server/conversation/adapter";
-import { answer, cleanText, conversationOf, draftFingerprint, pendingQuestionMulti, pressKey, screenNow, sendText, stop, wordsWith } from "../src/server/conversation/actions";
+import { answer, cleanText, conversationOf, draftFingerprint, pressKey, screenNow, sendText, stop, wordsWith } from "../src/server/conversation/actions";
 import { paneLines } from "../src/server/conversation/pane";
 import type { GenericKey } from "../src/shared/conversation";
 import type { WindowAgentInfo } from "../src/server/tmux";
@@ -33,7 +33,6 @@ function transcript(name: string, questions: unknown, answered = false): string 
 
 const q = (question: string, multiSelect: boolean) => ({ question, header: question.split(" ").pop(), multiSelect, options: [{ label: "a" }, { label: "b" }] });
 const SINGLE = transcript("single", [q("Pick a colour", false), q("Pick a size", false)]);
-const MULTI_LATER = transcript("multi-later", [q("Pick a colour", false), q("Pick fruits", true)]);
 
 /** A conversation file holding `rows`. */
 function rowsFile(name: string, rows: object[]): string {
@@ -593,19 +592,20 @@ describe("answer", () => {
     }
   });
 
-  test("a question call with a multi-select question anywhere in it is answered on Screen only", async () => {
-    const agent = claudeAgent({ conversation: { sessionId: "sess-1", transcriptPath: MULTI_LATER } });
-    for (const pane of ["question", "question-review"]) {
-      const tmux = fakeTmux(agent, [raw(`claude-${pane}`)]);
-      expect(await answer(tmux, "@1", "sess-1", print("claude", pane), 1)).toEqual({ ok: false, error: "waiting" });
-      expect(tmux.writes()).toEqual([]);
-    }
-    // No transcript to check: refused. (Without its session the tab's conversation can't be named either.)
-    const blind = fakeTmux(claudeAgent({ conversation: { sessionId: "sess-1", transcriptPath: join(dir, "missing.jsonl") } }), [raw("claude-question")]);
-    expect(await answer(blind, "@1", "sess-1", print("claude", "question"), 1)).toEqual({ ok: false, error: "waiting" });
-    // A permission card doesn't depend on it.
-    const permission = fakeTmux(claudeAgent({ conversation: { sessionId: "sess-1", transcriptPath: join(dir, "missing.jsonl") } }), [raw("claude-bash-permission")]);
-    expect(await answer(permission, "@1", "sess-1", print("claude", "bash-permission"), 1)).toEqual({ ok: true });
+  test("a multi-select question: a digit ticks, the field's words go in and Up leaves it ticked, Next is Down past the field and Enter", async () => {
+    const tick = fakeTmux(claudeAgent(), [raw("claude-question-multi-2")]);
+    expect(await answer(tick, "@1", "sess-1", print("claude", "question-multi-2"), 2)).toEqual({ ok: true });
+    expect(tick.writes()).toEqual([["sendKeys", "%1", ["2"]]]);
+    const next = fakeTmux(claudeAgent(), [raw("claude-question-multi-2-ticked")]);
+    expect(await answer(next, "@1", "sess-1", print("claude", "question-multi-2-ticked"), 0)).toEqual({ ok: true });
+    expect(next.writes()).toEqual([["sendKeys", "%1", ["Down", "Down", "Down", "Down", "Enter"]]]);
+    const words = fakeTmux(claudeAgent(), [raw("claude-question-multi-2-ticked"), raw("claude-question-multi-2-field"), raw("claude-question-multi-2-text")]);
+    expect(await answer(words, "@1", "sess-1", print("claude", "question-multi-2-ticked"), 4, "kiwi")).toEqual({ ok: true });
+    expect(words.writes()).toEqual([["sendKeys", "%1", ["Down", "Down", "Down"]], ["pasteInto", "%1", "kiwi"], ["sendKeys", "%1", ["Up"]]]);
+    // The highlight on Next: no card, so nothing is pressed.
+    const moved = fakeTmux(claudeAgent(), [raw("claude-question-multi-2-next")]);
+    expect(await answer(moved, "@1", "sess-1", print("claude", "question-multi-2-ticked"), 2)).toEqual({ ok: false, error: "prompt-changed" });
+    expect(moved.writes()).toEqual([]);
   });
 
   test("a Codex approval is y, p or Escape", async () => {
@@ -639,19 +639,6 @@ describe("answer", () => {
     // Polled every 250 ms.
     expect(tmux.calls.filter((c) => c[0] === "capturePane").length).toBeLessThanOrEqual(22);
   }, 10_000);
-});
-
-describe("pendingQuestionMulti", () => {
-  test("false only while the newest unanswered AskUserQuestion is single-select throughout", async () => {
-    expect(await pendingQuestionMulti("claude", SINGLE)).toBe(false);
-    expect(await pendingQuestionMulti("claude", MULTI_LATER)).toBe(true);
-    // A question on the pane with none unanswered in the transcript (its row not written yet, or not one the page
-    // parsed): nothing says it is single-select, so it fails closed, as unreadable input does.
-    expect(await pendingQuestionMulti("claude", transcript("multi-answered", [q("Pick fruits", true)], true))).toBe(true);
-    expect(await pendingQuestionMulti("claude", transcript("odd", "not a list"))).toBe(true);
-    // Codex has no AskUserQuestion.
-    expect(await pendingQuestionMulti("codex", MULTI_LATER)).toBe(false);
-  });
 });
 
 describe("stop and keys", () => {

@@ -7,7 +7,7 @@ import type { Card, GenericKey } from "../../shared/conversation";
 import type { ServerMessage } from "../../shared/protocol";
 import { believedState, type Tmux, type WindowAgentInfo } from "../tmux";
 import { adapterFor } from "./adapter";
-import { afterStop, answer, conversationOf, pendingQuestionMulti, pressKey, screenNow, sendText, stop, stoppedSince, type Attached } from "./actions";
+import { afterStop, answer, conversationOf, pressKey, screenNow, sendText, stop, stoppedSince, type Attached } from "./actions";
 import { paneLines } from "./pane";
 import { changesIn, diffOf } from "./changes";
 import { linksIn, readPage, readSince, searchFile } from "./reader";
@@ -41,8 +41,6 @@ interface Sub {
   end: number | null;
   /** The last `conv-card` sent, as `conversation|fingerprint|selected|screen|working`. */
   card: string | null;
-  /** Whether the pending question has a multi-select part, for the card and file length it was worked out at. */
-  multi: { key: string; value: boolean } | null;
   /** A read for it is under way: the timer skips it rather than read twice. */
   busy: boolean;
 }
@@ -125,7 +123,7 @@ export function createConversationHub({ tmux: given, pollMs = 1000 }: { tmux: Hu
     // The last page, never a read from 0 forward: a file can be tens of megabytes.
     const page = kind && path ? await readPage(kind, path, {}).catch(() => null) : null;
     if (!current(ws, sub) || (retry && !page)) return;
-    Object.assign(sub, { kind, conversation: info ? conversationOf(info) : null, pane: info?.paneId ?? null, path, end: page?.end ?? null, card: null, multi: null });
+    Object.assign(sub, { kind, conversation: info ? conversationOf(info) : null, pane: info?.paneId ?? null, path, end: page?.end ?? null, card: null });
     send(ws, {
       t: "conv", windowId: sub.windowId, agent: sub.kind, conversation: sub.conversation, ...(info?.fresh ? { fresh: true } : {}),
       items: page?.items ?? [], start: page?.start ?? 0, end: page?.end ?? 0,
@@ -177,8 +175,6 @@ export function createConversationHub({ tmux: given, pollMs = 1000 }: { tmux: Hu
       // the text box, which the server still refuses if a dialog comes up.
       const idle = !!read && !card && !read.unrecognised && !read.field && read.draft !== "unknown";
       screen = !read || read.unrecognised || !!read.field || (!card && !read.working && !idle);
-      // The pane shows one question at a time: a multi-select one later in the call would be met half-answered (Decision 4).
-      if (card?.kind === "question" && !screen) screen = await multiSelect(sub, info, card);
       if (info.fresh && ansi !== null && unpainted(ansi)) screen = false;
       if (screen) card = null;
     }
@@ -188,14 +184,6 @@ export function createConversationHub({ tmux: given, pollMs = 1000 }: { tmux: Hu
     if (!current(ws, sub) || key === sub.card) return;
     sub.card = key;
     send(ws, { t: "conv-card", windowId: sub.windowId, conversation, card, screen, working });
-  }
-
-  async function multiSelect(sub: Sub, info: WindowAgentInfo, card: Card): Promise<boolean> {
-    const key = `${card.fingerprint}@${sub.end}`;
-    if (sub.multi?.key !== key) {
-      sub.multi = { key, value: await pendingQuestionMulti(info.kind, transcriptOf(info) ?? "").catch(() => true) };
-    }
-    return sub.multi.value;
   }
 
   const sameTab = (sub: Sub, info: WindowAgentInfo | null) =>
@@ -268,7 +256,7 @@ export function createConversationHub({ tmux: given, pollMs = 1000 }: { tmux: Hu
   return {
     /** Shows `windowId`'s conversation on `ws`, in place of any other, then keeps it current. */
     async open(ws: HubSocket, windowId: string) {
-      const sub: Sub = { windowId, kind: null, conversation: null, pane: null, path: null, end: null, card: null, multi: null, busy: true };
+      const sub: Sub = { windowId, kind: null, conversation: null, pane: null, path: null, end: null, card: null, busy: true };
       subs.set(ws, sub);
       sync();
       try {
