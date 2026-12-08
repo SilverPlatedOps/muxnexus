@@ -158,18 +158,22 @@ export interface Outgoing {
 /** A sent message the transcript still hasn't shown this long after the agent went idle is dropped: whatever it became is listed. */
 export const OUTGOING_IDLE_MS = 10_000;
 
-const squeeze = (s: string): string => s.replace(/\s+/gu, "");
+/** Text with its runs of blanks made one and its lines trimmed: a prompt keeps the words, not their spacing. */
+const spaced = (s: string): string => s.replace(/\r/gu, "").replace(/[ \t]+/gu, " ").replace(/ ?\n ?/gu, "\n").trim();
 
 /**
  * Whether `item`, arrived after `out` was sent, is that message as the transcript wrote it: the user's own words,
- * holding the words sent (files' paths follow them, and messages queued together are taken as one). Files alone are
- * the next message or images of the user's; a slash command leaves no message of its own, so anything settles it.
+ * being the words sent, or starting with them (files' paths and image tokens follow), or holding them as whole lines
+ * (messages queued together are taken as one). Never merely containing them: "ok" is in most sentences. Files alone
+ * are the user's next message or images; a slash command leaves no message, only a notice, or the message it expands to.
  */
 export function settles(out: Outgoing, item: ConvItem): boolean {
-  const words = squeeze(out.text);
-  if (words.startsWith("/")) return true;
+  const words = spaced(out.text);
+  if (words.startsWith("/")) return item.kind === "notice" || item.kind === "you";
   if (words === "") return item.kind === "you" || item.kind === "images";
-  return item.kind === "you" && squeeze(item.text).includes(words);
+  if (item.kind !== "you") return false;
+  const text = spaced(item.text);
+  return text === words || text.startsWith(`${words} `) || text.startsWith(`${words}\n`) || text.endsWith(`\n${words}`) || text.includes(`\n${words}\n`);
 }
 
 /** `outgoing` without those an item of `arrived` (new since they were sent) settles. One item may settle several. */
@@ -181,30 +185,37 @@ export function unsettled(outgoing: Outgoing[], arrived: ConvItem[]): Outgoing[]
 /**
  * The same after the whole list was read anew (`items`, for `conversation`): one sent to another conversation is
  * dropped, but a fresh agent's first (`noneYet`), which started this one; the rest are settled by the items after the
- * one they were sent after, or by any when that one is no longer listed.
+ * one they were sent after. With that one no longer listed (only the newest page is), nothing tells new from old:
+ * the bubble stays, and comes down by itself once the agent has been idle a while.
  */
 export function unsettledOnLoad(outgoing: Outgoing[], items: ConvItem[], conversation: string | null, noneYet: string): Outgoing[] {
   return outgoing.filter((o) => {
     if (o.to !== noneYet && o.to !== conversation) return false;
     const at = o.after === null ? -1 : items.findIndex((it) => it.id === o.after);
+    if (o.after !== null && at < 0) return true;
     return !items.slice(at + 1).some((it) => settles(o, it));
   });
 }
 
 /**
  * The outgoing messages a moment later: one sent, with the agent idle since `OUTGOING_IDLE_MS` ago and still no
- * item for it, is dropped; the wait starts over whenever the agent works.
+ * item for it, is dropped; the wait starts over whenever the agent works. The same array when nothing changed.
  */
 export function expireOutgoing(outgoing: Outgoing[], working: boolean, now: number): Outgoing[] {
-  if (!outgoing.some((o) => o.state === "sent")) return outgoing;
+  let changed = false;
   const out: Outgoing[] = [];
   for (const o of outgoing) {
     if (o.state !== "sent") out.push(o);
-    else if (working) out.push(o.idleSince === undefined ? o : { ...o, idleSince: undefined });
-    else if (o.idleSince === undefined) out.push({ ...o, idleSince: now });
-    else if (now - o.idleSince < OUTGOING_IDLE_MS) out.push(o);
+    else if (working) {
+      if (o.idleSince !== undefined) changed = true;
+      out.push(o.idleSince === undefined ? o : { ...o, idleSince: undefined });
+    } else if (o.idleSince === undefined) {
+      changed = true;
+      out.push({ ...o, idleSince: now });
+    } else if (now - o.idleSince < OUTGOING_IDLE_MS) out.push(o);
+    else changed = true;
   }
-  return out;
+  return changed ? out : outgoing;
 }
 
 /** The line over an outgoing bubble: where it is on its way, and the files that went with its words. */

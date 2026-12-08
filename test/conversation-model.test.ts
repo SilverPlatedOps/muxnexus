@@ -476,10 +476,14 @@ test("a step's text is cut to the clip, or, for a search match past it, to a win
 const out = (o: Partial<Outgoing> = {}): Outgoing => ({ req: "send-1", text: "run the tests", files: 0, to: "c1", after: null, state: "sent", ...o });
 const mine = (id: string, text: string, queued = false): ConvItem => ({ id, kind: "you", at: "", text, ...(queued ? { queued: true } : {}) });
 
-test("a sent message is settled by the user's own words in the transcript, however they were wrapped", () => {
+test("a sent message is settled by the user's own words in the transcript, however they were spaced", () => {
   expect(settles(out(), mine("a", "run the tests"))).toBe(true);
-  expect(settles(out(), mine("a", "run  the\ntests", true))).toBe(true);
+  expect(settles(out(), mine("a", " run  the tests \n", true))).toBe(true);
   expect(settles(out(), mine("a", "run the linter"))).toBe(false);
+  // Words merely found inside another message are not it: a short one is in most sentences.
+  expect(settles(out({ text: "k" }), mine("a", "make a file"))).toBe(false);
+  expect(settles(out({ text: "ok" }), mine("a", "look at this"))).toBe(false);
+  expect(settles(out(), mine("a", "do not run the tests yet"))).toBe(false);
   // The agent's own words, or a step, are never the user's message.
   expect(settles(out(), { id: "a", kind: "agent", at: "", text: "run the tests" })).toBe(false);
   expect(settles(out(), { id: "a", kind: "step", at: "", tool: "Bash", summary: "Ran run the tests", input: "run the tests" })).toBe(false);
@@ -498,6 +502,8 @@ test("files sent alone are settled by the user's next message or images, a slash
   expect(settles(files, mine("a", "[Image #1]"))).toBe(true);
   expect(settles(files, { id: "a", kind: "agent", at: "", text: "ok" })).toBe(false);
   expect(settles(out({ text: "/compact" }), { id: "a", kind: "notice", at: "", text: "Conversation compacted" })).toBe(true);
+  // What the agent was already writing is not the command's.
+  expect(settles(out({ text: "/compact" }), { id: "a", kind: "agent", at: "", text: "ok" })).toBe(false);
 });
 
 test("the same words sent twice: the second is not settled by the first's item", () => {
@@ -516,8 +522,9 @@ test("a list read anew drops what was sent to another conversation, and keeps a 
   const first = out({ to: "none" });
   expect(unsettledOnLoad([first], [], null, "none")).toEqual([first]);
   expect(unsettledOnLoad([first], [mine("a", "run the tests")], "c1", "none")).toEqual([]);
-  // The item it was sent after is paged out: any item may be it.
-  expect(unsettledOnLoad([out({ after: "gone" })], [mine("z", "run the tests")], "c1", "none")).toEqual([]);
+  // The item it was sent after is no longer listed: an older message with the same words can't be told from it, so it stays.
+  const paged = out({ after: "gone" });
+  expect(unsettledOnLoad([paged], [mine("z", "run the tests")], "c1", "none")).toEqual([paged]);
 });
 
 test("a sent message with no item is dropped once the agent has been idle ten seconds, never while it works or is still sending", () => {
@@ -525,7 +532,10 @@ test("a sent message with no item is dropped once the agent has been idle ten se
   expect(expireOutgoing([sending], false, 0)).toEqual([sending]);
   const idle = expireOutgoing([out()], false, 1000);
   expect(idle).toEqual([out({ idleSince: 1000 })]);
-  expect(expireOutgoing(idle, false, 1000 + OUTGOING_IDLE_MS - 1)).toEqual(idle);
+  // Nothing changed: the same array, so nothing is drawn again.
+  expect(expireOutgoing(idle, false, 1000 + OUTGOING_IDLE_MS - 1)).toBe(idle);
+  const busy = [out()];
+  expect(expireOutgoing(busy, true, 2000)).toBe(busy);
   expect(expireOutgoing(idle, false, 1000 + OUTGOING_IDLE_MS)).toEqual([]);
   // The agent works again: the wait starts over.
   expect(expireOutgoing(idle, true, 5000)).toEqual([out({ idleSince: undefined })]);
