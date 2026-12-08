@@ -135,6 +135,101 @@ export function workingLine(items: ConvItem[], now: number): string | null {
   return null;
 }
 
+/**
+ * A message sent from this page that the transcript has not shown yet: drawn as a bubble after the last item until
+ * its own item arrives (it is settled) and takes its place. Never an item: the list holds only what the transcript says.
+ */
+export interface Outgoing {
+  req: string;
+  /** The words as typed. */
+  text: string;
+  /** How many files went with them. */
+  files: number;
+  /** The conversation it was sent to. */
+  to: string;
+  /** The last item listed when it was sent (null with none): only items after it can be this message. */
+  after: string | null;
+  /** `sending` until the server answers; `sent` once it said the words went in. */
+  state: "sending" | "sent";
+  /** When the agent was first seen idle with this one sent and not settled. */
+  idleSince?: number;
+}
+
+/** A sent message the transcript still hasn't shown this long after the agent went idle is dropped: whatever it became is listed. */
+export const OUTGOING_IDLE_MS = 10_000;
+
+/** Text with its runs of blanks made one and its lines trimmed: a prompt keeps the words, not their spacing. */
+const spaced = (s: string): string => s.replace(/\r/gu, "").replace(/[ \t]+/gu, " ").replace(/ ?\n ?/gu, "\n").trim();
+
+/**
+ * Whether `item`, arrived after `out` was sent, is that message as the transcript wrote it: the user's own words,
+ * being the words sent, or starting with them (files' paths and image tokens follow), or holding them as whole lines
+ * (messages queued together are taken as one). Never merely containing them: "ok" is in most sentences. Files alone
+ * are the user's next message or images; a slash command leaves no message, only a notice, or the message it expands to.
+ */
+export function settles(out: Outgoing, item: ConvItem): boolean {
+  const words = spaced(out.text);
+  if (words.startsWith("/")) return item.kind === "notice" || item.kind === "you";
+  if (words === "") return item.kind === "you" || item.kind === "images";
+  if (item.kind !== "you") return false;
+  const text = spaced(item.text);
+  return text === words || text.startsWith(`${words} `) || text.startsWith(`${words}\n`) || text.endsWith(`\n${words}`) || text.includes(`\n${words}\n`);
+}
+
+/** `outgoing` without those an item of `arrived` (new since they were sent) settles. One item may settle several. */
+export function unsettled(outgoing: Outgoing[], arrived: ConvItem[]): Outgoing[] {
+  if (arrived.length === 0) return outgoing;
+  return outgoing.filter((o) => !arrived.some((it) => settles(o, it)));
+}
+
+/**
+ * The same after the whole list was read anew (`items`, for `conversation`): one sent to another conversation is
+ * dropped, but a fresh agent's first (`noneYet`), which started this one; the rest are settled by the items after the
+ * one they were sent after. With that one no longer listed (only the newest page is), nothing tells new from old:
+ * the bubble stays, and comes down by itself once the agent has been idle a while.
+ */
+export function unsettledOnLoad(outgoing: Outgoing[], items: ConvItem[], conversation: string | null, noneYet: string): Outgoing[] {
+  return outgoing.filter((o) => {
+    if (o.to !== noneYet && o.to !== conversation) return false;
+    const at = o.after === null ? -1 : items.findIndex((it) => it.id === o.after);
+    if (o.after !== null && at < 0) return true;
+    return !items.slice(at + 1).some((it) => settles(o, it));
+  });
+}
+
+/**
+ * The outgoing messages a moment later: one sent, with the agent idle since `OUTGOING_IDLE_MS` ago and still no
+ * item for it, is dropped; the wait starts over whenever the agent works. The same array when nothing changed.
+ */
+export function expireOutgoing(outgoing: Outgoing[], working: boolean, now: number): Outgoing[] {
+  let changed = false;
+  const out: Outgoing[] = [];
+  for (const o of outgoing) {
+    if (o.state !== "sent") out.push(o);
+    else if (working) {
+      if (o.idleSince !== undefined) changed = true;
+      out.push(o.idleSince === undefined ? o : { ...o, idleSince: undefined });
+    } else if (o.idleSince === undefined) {
+      changed = true;
+      out.push({ ...o, idleSince: now });
+    } else if (now - o.idleSince < OUTGOING_IDLE_MS) out.push(o);
+    else changed = true;
+  }
+  return changed ? out : outgoing;
+}
+
+/** The line over an outgoing bubble: where it is on its way, and the files that went with its words. */
+export function outgoingTag(out: Outgoing, working: boolean): string {
+  const where = out.state === "sending" ? "Sending…" : working ? "queued" : "";
+  const files = out.files > 0 && out.text.trim() !== "" ? `${out.files} file${out.files === 1 ? "" : "s"}` : "";
+  return [where, files].filter(Boolean).join(" · ");
+}
+
+/** What an outgoing bubble holds: the words, or for files alone how many. */
+export function outgoingText(out: Outgoing): string {
+  return out.text.trim() !== "" ? out.text : `${out.files} file${out.files === 1 ? "" : "s"}`;
+}
+
 /** Whether the list is scrolled to its end, give or take 40px: only then do new items scroll it. */
 export function stuckToBottom(scrollTop: number, scrollHeight: number, clientHeight: number): boolean {
   return scrollHeight - scrollTop - clientHeight <= 40;

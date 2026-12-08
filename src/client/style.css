@@ -2510,6 +2510,11 @@ select.na-input:disabled { color: var(--dim); }
 .conv-bubble { padding: 8px 12px; border-radius: 10px; background: var(--panel); line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
 .conv-you { align-self: flex-end; max-width: 85%; text-align: right; }
 .conv-you .conv-bubble { background: var(--current); color: var(--fg-strong); text-align: left; }
+/* A message on its way: after the last item, quieter until its own item takes its place. */
+.conv-outgoing-list { margin-top: 10px; }
+.conv-outgoing-list[hidden] { display: none; }
+.conv-outgoing .conv-bubble { opacity: 0.72; }
+.conv-outgoing.sending .conv-bubble { opacity: 0.5; }
 .conv-peer { align-self: flex-start; max-width: 85%; }
 .conv-peer .conv-bubble { background: none; border: 1px dashed var(--edge); }
 .conv-agent .conv-bubble { white-space: normal; }

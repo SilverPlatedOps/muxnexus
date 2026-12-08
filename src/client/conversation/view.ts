@@ -20,6 +20,7 @@ import { isImagePath, keepAttachments, keptAttachments, linkedPath, MAX_ATTACHME
 import { SAFE_LINK } from "../live-markdown";
 import {
   clipAround, composedAs, type Composed, CONV_ERROR, foldSteps, hitShown, linkRows, mergeItems, pageFor, readForShown, runLine, sendAs, type Step, stepLine, stuckToBottom, workingLine, writtenElsewhere,
+  expireOutgoing, type Outgoing, outgoingTag, outgoingText, unsettled, unsettledOnLoad,
 } from "./model";
 
 /**
@@ -68,8 +69,8 @@ export interface ConversationView {
 const CLIP = 4000;
 /** Scrolled this close to the top, the page before is asked for. */
 const NEAR_TOP = 240;
-/** How often the header's and the working line's durations are brought up to date. */
-const TICK_MS = 15_000;
+/** How often the header's and the working line's durations are brought up to date, and the messages on their way looked at. */
+const TICK_MS = 1000;
 /** After a page that didn't join what is shown (a failed read), wait this long before asking again. */
 const RETRY_MS = 3000;
 /** Where what was typed and not sent is kept for this browser tab (sessionStorage): a reload, a switch of view, keeps it. */
@@ -190,6 +191,12 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
   let working = false;
   /** A send waiting for its `conv-result`, in the tab shown, and the conversation it went to: Send stays off, so a double tap pastes once. */
   let pending: { req: string; text: string; to: string; timer: ReturnType<typeof setTimeout> } | null = null;
+  /** The messages sent from each tab that its transcript hasn't shown yet: drawn after the last item, until their own item comes. */
+  const outgoingIn = new Map<string, Outgoing[]>();
+  /** How the outgoing bubbles were last drawn: they are drawn again only when that changes. */
+  let outgoingDrawn = "";
+  /** Each send given up on, its words handed back to its tab: an answer that still comes says what became of them. */
+  const gaveUp = new Map<string, { tab: string; text: string }>();
   /** A stop waiting for its `conv-result`. */
   let stopping: string | null = null;
   /** The tab's agent starts its conversation with its first message (a new Codex): what is typed is for that one. */
@@ -237,7 +244,10 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
   const workingText = el("span", "conv-working-text");
   workingEl.append(workingDots(), workingText);
   const empty = el("div", "conv-empty");
-  body.append(older, list, workingEl, empty);
+  /** The messages on their way, after the last item: never among the items, which are the transcript's alone. */
+  const outEl = el("div", "conv-list conv-outgoing-list");
+  outEl.hidden = true;
+  body.append(older, list, outEl, workingEl, empty);
   const newBtn = button("conv-new", "New messages ↓");
   newBtn.hidden = true;
   /** The tab's terminal, read-only, over the list: from `⋯`, the card's offer, or in place of a tab with no agent. */
@@ -750,7 +760,7 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
     // A tab with no agent shows its Screen in place of all this.
     const none = agent === null;
     list.hidden = none;
-    empty.hidden = none || !(agent === undefined || items.length === 0);
+    empty.hidden = none || !(agent === undefined || (items.length === 0 && outgoingNow().length === 0));
     empty.textContent = agent === undefined ? "Loading…" : "Nothing said yet";
     older.hidden = none || agent === undefined || (start === 0 && items.length === 0);
     older.disabled = asking !== null || start === 0;
@@ -801,6 +811,82 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
     e.preventDefault();
     deps.openFile(href);
   });
+
+  // ---- messages on their way ----
+  const outgoingNow = (): Outgoing[] => (windowId ? outgoingIn.get(windowId) ?? [] : []);
+
+  /** `next` as the messages on their way from `tab`, drawn if it is the tab shown. */
+  function setOutgoing(tab: string, next: Outgoing[]) {
+    if (next.length > 0) outgoingIn.set(tab, next);
+    else outgoingIn.delete(tab);
+    if (tab === windowId) paintOutgoing();
+  }
+
+  /** Each as a bubble under where it is on its way; none over a page found by search, which is not the list's end. */
+  function paintOutgoing() {
+    const outs = detached || !agent ? [] : outgoingNow();
+    const drawing = JSON.stringify(outs.map((o) => [o.req, outgoingTag(o, working), o.state]));
+    if (drawing === outgoingDrawn) return;
+    outgoingDrawn = drawing;
+    const stuck = atEnd();
+    outEl.hidden = outs.length === 0;
+    outEl.replaceChildren(...outs.map((o) => {
+      const e = el("div", `conv-item conv-you conv-outgoing${o.state === "sending" ? " sending" : ""}`);
+      const tag = outgoingTag(o, working);
+      if (tag) e.append(el("div", "conv-meta", tag));
+      e.append(el("div", "conv-bubble", outgoingText(o)));
+      return e;
+    }));
+    paintBody();
+    if (stuck) toEnd();
+  }
+
+  /** The outgoing message `req` taken out of its tab's, with that tab; null when it is no longer there (its item came). */
+  function takeOutgoing(req: string): { tab: string; out: Outgoing } | null {
+    for (const [tab, outs] of outgoingIn) {
+      const out = outs.find((o) => o.req === req);
+      if (!out) continue;
+      setOutgoing(tab, outs.filter((o) => o !== out));
+      return { tab, out };
+    }
+    return null;
+  }
+
+  /**
+   * A message that didn't go: its bubble comes down and its words are back in its tab's text box, for the conversation
+   * they were sent to, ahead of anything typed since. False when there was no bubble or no words to hand back.
+   */
+  function handBack(req: string): boolean {
+    const back = takeOutgoing(req);
+    if (!back || back.out.text.trim() === "") return false;
+    const { tab, out } = back;
+    const had = tab === windowId ? composed : typed.get(tab) ?? { text: "", for: null };
+    const next: Composed = had.text.trim() === "" ? { text: out.text, for: out.to } : { text: `${out.text}\n${had.text}`, for: had.for };
+    typed.set(tab, next);
+    saveTyped(typed);
+    if (tab !== windowId) return true;
+    composed = next;
+    input.value = next.text;
+    grow();
+    paintSlot();
+    return true;
+  }
+
+  /** The server said the words went in: the bubble waits for its item (at once, or once the agent takes a queued one). */
+  function markSent(req: string) {
+    for (const [tab, outs] of outgoingIn) {
+      if (outs.some((o) => o.req === req)) setOutgoing(tab, outs.map((o) => (o.req === req ? { ...o, state: "sent" as const } : o)));
+    }
+  }
+
+  /** Once a second: a sent message whose item never came is taken down once the agent has been idle a while. */
+  function tickOutgoing() {
+    if (!windowId || !agent || detached) return;
+    const outs = outgoingNow();
+    // An agent waiting on a dialog takes no queued message: no time runs then either.
+    const next = expireOutgoing(outs, working || asked(), Date.now());
+    if (next !== outs) setOutgoing(windowId, next);
+  }
 
   // ---- the text box ----
   /**
@@ -886,12 +972,19 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
       return;
     }
     const req = `send-${++seq}`;
+    const tab = windowId;
     const timer = setTimeout(() => {
       if (pending?.req !== req) return;
       pending = null;
+      // No answer: nothing says the words went in, so they are back in the box, as they were before this was a bubble.
+      if (handBack(req)) gaveUp.set(req, { tab, text });
       paintSlot();
     }, SEND_GIVE_UP_MS + files.filter((f) => f.image).length * SEND_PER_IMAGE_MS);
     pending = { req, text, to, timer };
+    setOutgoing(tab, [...outgoingNow(), { req, text, files: files.length, to, after: items[items.length - 1]?.id ?? null, state: "sending" }]);
+    // The words are in the list now: the box is free for the next ones.
+    if (input.value === text) setTyped("");
+    toEnd();
     if (files.length > 0) filesSent.set(req, { tab: windowId, files: files.map((f) => f.id) });
     draftEl.hidden = true;
     const attachments = files.map((f) => f.name!);
@@ -1036,6 +1129,7 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
     attached();
     paintItems(mergeItems([], m.items, "append"), "all");
     keepOrphans(m.items);
+    if (windowId) setOutgoing(windowId, unsettledOnLoad(outgoingNow(), items, m.conversation, NONE_YET));
     // A tab with no agent is its screen; one that has gained an agent is its conversation again.
     if (agent === null) screenView.open(true);
     else if (screenView.state() === "fixed") screenView.close();
@@ -1052,8 +1146,12 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
 
   function appended(incoming: (ConvItem | StepResult)[]) {
     const stuck = atEnd();
+    const had = new Set(items.map((i) => i.id));
     const added = paintItems(mergeItems(items, incoming, "append"), "append");
     keepOrphans(incoming);
+    // A message on its way whose own item just came: the item takes its place.
+    const arrived = incoming.filter((i): i is ConvItem => i.kind !== "step-result" && !had.has(i.id));
+    if (windowId && outgoingNow().length > 0 && arrived.length > 0) setOutgoing(windowId, unsettled(outgoingNow(), arrived));
     paintBody();
     paintWorking();
     if (stuck) toEnd();
@@ -1076,6 +1174,7 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
     start = m.start;
     newBtn.hidden = true;
     backBtn.hidden = false;
+    paintOutgoing();
     paintBody();
     paintWorking();
     if (!reveal(want.id, want.find)) deps.toast("That message is no longer in the conversation");
@@ -1118,11 +1217,23 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
       // Sent: the files leave the tab's tray, even when the answer comes after the phone gave up on it or moved on.
       if (m.ok) setAttached(went.tab, (attachedIn.get(went.tab) ?? []).filter((f) => !went.files.includes(f.id)));
     }
+    // An answer to a send given up on: gone after all, its words handed back then are not to be sent again.
+    const late = gaveUp.get(m.req);
+    if (late) {
+      gaveUp.delete(m.req);
+      if (m.ok && late.tab === windowId && input.value === late.text) setTyped("");
+      else if (m.ok && late.tab !== windowId && typed.get(late.tab)?.text === late.text) {
+        typed.delete(late.tab);
+        saveTyped(typed);
+      }
+    }
+    // The message's own bubble, in whichever tab it was sent from: waiting for its item, or down with its words handed back.
+    const back = m.ok ? (markSent(m.req), false) : handBack(m.req);
     if (pending && m.req === pending.req) {
       const sent = pending;
       dropPending();
       if (m.ok) {
-        if (input.value === sent.text) setTyped("");
+        // The box was emptied when the bubble went up.
       } else if (m.draft !== undefined) showDraft(m.draft, sent.text, sent.to, m.draftFingerprint ?? "unknown");
       else if (m.error) deps.toast(CONV_ERROR[m.error]);
       // Neither: the action threw, and an `error` message says why.
@@ -1131,7 +1242,7 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
       stopping = null;
       if (!m.ok && m.error) deps.toast(CONV_ERROR[m.error]);
       paintSlot();
-    }
+    } else if (back && m.error) deps.toast(CONV_ERROR[m.error]);
   }
 
   function onMessage(m: ServerMessage): boolean {
@@ -1159,6 +1270,7 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
           if (asked()) draftEl.hidden = true;
           paintSlot();
           paintWorking();
+          paintOutgoing();
           if (stuck && !detached) toEnd();
         }
         return true;
@@ -1229,7 +1341,8 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
       paintSlot();
       paintWorking();
       clearInterval(timer);
-      timer = setInterval(() => { paintHead(); paintWorking(); }, TICK_MS);
+      paintOutgoing();
+      timer = setInterval(() => { paintHead(); paintWorking(); tickOutgoing(); }, TICK_MS);
       deps.send({ t: "conv-open", windowId: nextWindow });
     },
     close() {
@@ -1260,6 +1373,7 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
         const goneFiles = [...attachedIn.keys()].filter((tab) => !next.some((s) => s.windows.some((w) => w.id === tab)));
         for (const tab of goneFiles) attachedIn.delete(tab);
         if (goneFiles.length > 0) saveAttached(attachedIn);
+        for (const tab of [...outgoingIn.keys()]) if (!next.some((s) => s.windows.some((w) => w.id === tab))) outgoingIn.delete(tab);
         // So are words typed there (kept across a reload, they could outlive it).
         const gone = [...typed.keys()].filter((tab) => !next.some((s) => s.windows.some((w) => w.id === tab)));
         for (const tab of gone) typed.delete(tab);
