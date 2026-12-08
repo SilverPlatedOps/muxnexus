@@ -174,6 +174,14 @@ export function beforeImages(shown: string, images: number): string | null {
   return rest;
 }
 
+/** `7s`, `1m 04s`, `2h 3m` as seconds; undefined for anything else. */
+export function secondsOf(text: string): number | undefined {
+  if (!/^(?:\d+[hms] ?)+$/u.test(text)) return undefined;
+  let total = 0;
+  for (const m of text.matchAll(/(\d+)([hms])/gu)) total += Number(m[1]) * (m[2] === "h" ? 3600 : m[2] === "m" ? 60 : 1);
+  return total;
+}
+
 /** sha1 hex of the parts joined by newlines. */
 export function fingerprint(parts: string[]): string {
   return createHash("sha1").update(parts.join("\n")).digest("hex");

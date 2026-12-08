@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Aditya Wirya Darma. Additional terms: see NOTICE.
 
 import type { AgentKind } from "../../shared/chat";
-import type { Card, ConvItem, StepResult } from "../../shared/conversation";
+import type { Card, ConvItem, Live, StepResult } from "../../shared/conversation";
 import { claudeAdapter } from "./claude";
 import { codexAdapter } from "./codex";
 import type { PaneLine, PaneRead } from "./pane";
@@ -17,6 +17,12 @@ export interface ConvAdapter {
   rowItems(row: unknown): (ConvItem | StepResult)[];
   /** A `capture-pane -p -e` of the agent's window: its dialog, draft and working state. Fails closed. */
   readPane(ansi: string): PaneRead;
+  /**
+   * What a working agent's screen shows of its work, for the phone to show and nothing else: null when it is not
+   * working or the screen is not its prompt (a dialog). Fails soft: a layout not known costs detail, never a guess
+   * that matters, since nothing is keyed on it.
+   */
+  live(ansi: string): Live | null;
   /** The keys that choose `option` on `card`, a card just read from the pane; null when the card offers no such choice. */
   keysFor(card: Card, option: number, hasText: boolean): KeyPlan | null;
   /** The keys that empty the prompt. Sent only to an idle prompt that holds text. */

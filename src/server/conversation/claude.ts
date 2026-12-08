@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Aditya Wirya Darma. Additional terms: see NOTICE.
 
-import type { Card, CardOption, ConvItem, StepResult } from "../../shared/conversation";
+import type { Card, CardOption, ConvItem, Live, StepResult } from "../../shared/conversation";
 import type { ConvAdapter, KeyPlan } from "./adapter";
 import { afterHeader, clip, inputText, peerOf, plain, stepSummary, textOf } from "./items";
 import {
   allDim, arrowsTo, beforeImages, blank, block, cardOption, findRow, findRowBack, fingerprint, footerOf, highlighted, indentOf, isRule, lastFilled, lasting, nextFilled,
-  optionRow, paneLines, rowKey, scanOptions, squeezed, UNREADABLE, type PaneLine, type PaneOption, type PaneRead,
+  optionRow, paneLines, rowKey, scanOptions, secondsOf, squeezed, UNREADABLE, type PaneLine, type PaneOption, type PaneRead,
 } from "./pane";
 
 type Out = (ConvItem | StepResult)[];
@@ -657,10 +657,80 @@ function spinning(text: string): string | null {
   return m ? `\u0001working ${m[1]}` : null;
 }
 
+// --- What the phone shows of a turn under way (display only: no key is ever sent on any of this) ---
+
+/**
+ * The working row, bracket and all: `✶ Bunning… (7s · ↓ 240 tokens)`. Measured on 2.1.339 every 0.4 s over a turn:
+ * the bracket's parts, joined by ` · `, come in any mix (`2s`, `↓ 99 tokens`, `thinking`, `still thinking`,
+ * `thought for 1s`, `running Stop hooks… 1/3`), there is no bracket in the row's first half second, and the row
+ * is gone while the reply's text is drawn. Never a block's own first row (`● Checking…`).
+ */
+const WORKING_ROW = /^[^●⏺\s] \S[^…]*…(?: \((.*)\))?$/u;
+const TOKENS = /^[↑↓] ([\d.]+k?) tokens$/u;
+/** Rows that tell the desk a key, not what is going on: `(ctrl+b twice to run in background)`, `⎿  Tip: …`. */
+const DESK_HINT = /^(?:\((?:ctrl|shift|alt|esc|tab)\b.*\)|⎿\s+Tip: .*)$/iu;
+/** A table or a frame: drawn to its own width, never wrapped. */
+const DRAWN = /[│┌┐└┘├┤┬┴┼─╌]/u;
+/** The most rows of the screen shown, and the most of each once its wraps are joined (its end is what is new). */
+const LIVE_ROWS = 6;
+const LIVE_ROW_CHARS = 400;
+/** A row this close to the pane's width was wrapped: the next row carries on (no word is longer). */
+const WRAP_SLACK = 16;
+
+/**
+ * The block being drawn: the run of rows right above `end` (the working row, or with none the prompt box), back to
+ * the first blank row, without the notice at the right (`◐ medium · /effort`, `✔ Update installed`) and the desk's
+ * hints. Only the agent's own blocks count (a `●`, or the two-column margin under one): the user's prompt and the
+ * welcome banner are no news. Each row without its margin, wraps joined.
+ */
+function liveRows(texts: string[], end: number, width: number): string[] {
+  const aside = (t: string) => blank(t) || indentOf(t) > width / 2 || DESK_HINT.test(t.trim());
+  let last = end - 1;
+  while (last >= 0 && aside(texts[last]!)) last--;
+  if (last < 0) return [];
+  let first = last;
+  while (first > 0 && !blank(texts[first - 1]!)) first--;
+  const block = texts.slice(first, last + 1).filter((t) => !DESK_HINT.test(t.trim()));
+  if (!block.every((t) => /^(?:[●⏺]|  )/u.test(t))) return [];
+  const rows: string[] = [];
+  let wrapped = false;
+  for (const t of block) {
+    const text = t.replace(/^(?:[●⏺] ?|  )/u, "");
+    if (wrapped && rows.length > 0) rows[rows.length - 1] += ` ${text.trimStart()}`;
+    else rows.push(text);
+    wrapped = t.length >= width - WRAP_SLACK && !DRAWN.test(t);
+  }
+  return rows.filter((r) => r.trim() !== "").slice(-LIVE_ROWS).map((r) => (r.length > LIVE_ROW_CHARS ? `…${r.slice(-LIVE_ROW_CHARS)}` : r));
+}
+
+function live(ansi: string): Live | null {
+  try {
+    const texts = paneLines(ansi).map((l) => l.text.trimEnd());
+    const box = inputBox(texts);
+    if (!box || !workingAround(texts, box)) return null;
+    const width = texts[box.top]!.length;
+    // The working row is the last unindented row above the box, with only the notice or a tip between them.
+    const at = findRowBack(texts, (t) => t !== "" && !/^\s/.test(t), box.top);
+    const row = at >= 0 && texts.slice(at + 1, box.top).every((t) => /^\s/.test(t) || t === "") ? WORKING_ROW.exec(texts[at]!) : null;
+    const parts = row?.[1]?.split(" · ") ?? [];
+    const elapsed = parts.map(secondsOf).find((s) => s !== undefined);
+    const tokens = parts.map((p) => TOKENS.exec(p)?.[1]).find((t) => t !== undefined);
+    return {
+      phase: parts.some((p) => /^(?:still )?thinking$/u.test(p)) ? "thinking" : "working",
+      ...(elapsed !== undefined ? { elapsed } : {}),
+      ...(tokens !== undefined ? { tokens } : {}),
+      rows: liveRows(texts, row ? at : box.top, width),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export const claudeAdapter: ConvAdapter = {
   kind: "claude",
   rowItems,
   readPane,
+  live,
   keysFor,
   steady,
   owns,

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Aditya Wirya Darma. Additional terms: see NOTICE.
 
-import type { Card, ConvItem, StepResult } from "../../shared/conversation";
+import type { Card, ConvItem, Live, StepResult } from "../../shared/conversation";
 import type { ConvAdapter, KeyPlan } from "./adapter";
 import { afterHeader, hashId, inputText, peerOf, stepSummary, textOf } from "./items";
 import {
   allDim, arrowsTo, beforeImages, blank, block, cardOption, findRow, findRowBack, fingerprint, highlighted, lastFilled, lasting, nextFilled, optionRow,
-  paneLines, rowKey, scanOptions, squeezed, UNREADABLE, type PaneLine, type PaneRead,
+  paneLines, rowKey, scanOptions, secondsOf, squeezed, UNREADABLE, type PaneLine, type PaneRead,
 } from "./pane";
 
 type Out = (ConvItem | StepResult)[];
@@ -281,4 +281,23 @@ function steady(lines: PaneLine[]): string[] {
 }
 
 // C-c empties the composer, and a running turn carries on (unlike Claude's).
-export const codexAdapter: ConvAdapter = { kind: "codex", rowItems, readPane, keysFor, clearDraft: ["C-c"], steady, owns, shows };
+/**
+ * A working Codex, for the phone to show: its own count of the turn's seconds, from its working row
+ * (`• Working (1m 04s • esc to interrupt)`). No rows of its screen: what it draws while it writes was not measured.
+ */
+function live(ansi: string): Live | null {
+  try {
+    const lines = paneLines(ansi);
+    const texts = lines.map((l) => l.text.trimEnd());
+    if (approval(texts) ?? trust(texts)) return null;
+    const box = composer(lines, texts);
+    const row = box ? texts.slice(0, box.row).findLast((t) => WORKING.test(t)) : undefined;
+    if (!row) return null;
+    const elapsed = secondsOf(/\(((?:\d+[hms] ?)+) • esc to interrupt\)/u.exec(row)?.[1] ?? "");
+    return { phase: "working", ...(elapsed !== undefined ? { elapsed } : {}), rows: [] };
+  } catch {
+    return null;
+  }
+}
+
+export const codexAdapter: ConvAdapter = { kind: "codex", rowItems, readPane, live, keysFor, clearDraft: ["C-c"], steady, owns, shows };
