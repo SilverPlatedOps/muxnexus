@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Aditya Wirya Darma. Additional terms: see NOTICE.
 
 import { SEARCH_LIMITS, type AgentKind } from "../../shared/chat";
-import type { Card, ConvItem, StepResult } from "../../shared/conversation";
+import type { Card, ConvItem, Live, StepResult } from "../../shared/conversation";
 import type { AgentInfo, ClientMessage, ServerMessage, SessionInfo, WindowInfo } from "../../shared/protocol";
 import { formatElapsed, GLYPH, GLYPH_TITLE, needsYouCount, nextAttention, profileBadge, windowGlyph } from "../agent";
 import { workingDots } from "../chat/activity";
@@ -19,8 +19,8 @@ import { createChanges } from "./changes";
 import { isImagePath, keepAttachments, keptAttachments, linkedPath, MAX_ATTACHMENTS, sentFiles, thumbnails, uploadFile, type Attachment } from "./attach";
 import { SAFE_LINK } from "../live-markdown";
 import {
-  clipAround, composedAs, type Composed, CONV_ERROR, foldSteps, hitShown, linkRows, mergeItems, pageFor, readForShown, runLine, sendAs, type Step, stepLine, stuckToBottom, workingLine, writtenElsewhere,
-  expireOutgoing, type Outgoing, outgoingTag, outgoingText, unsettled, unsettledOnLoad,
+  clipAround, composedAs, type Composed, CONV_ERROR, foldSteps, hitShown, linkRows, mergeItems, pageFor, readForShown, runLine, sendAs, type Step, stepLine, stuckToBottom, writtenElsewhere,
+  expireOutgoing, liveLine, type Outgoing, outgoingTag, outgoingText, unsettled, unsettledOnLoad,
 } from "./model";
 
 /**
@@ -73,6 +73,10 @@ const NEAR_TOP = 240;
 const TICK_MS = 1000;
 /** After a page that didn't join what is shown (a failed read), wait this long before asking again. */
 const RETRY_MS = 3000;
+/** How long the rows of the agent's screen stay after it stopped, for the reply they end to be listed. */
+const PEEK_LINGER_MS = 2500;
+/** Items and the stop sent from one look of the server's arrive this close together. */
+const PEEK_SAME_LOOK_MS = 500;
 /** Where what was typed and not sent is kept for this browser tab (sessionStorage): a reload, a switch of view, keeps it. */
 const TYPED_KEY = "muxnexus.typed";
 
@@ -189,6 +193,19 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
   let card: Card | null = null;
   let screen = false;
   let working = false;
+  /** What the agent's own screen shows of the turn under way, as the last `conv-live` said: for the working line and the rows under it. */
+  let live: Live | null = null;
+  /** The turn's seconds as the agent last counted them, and when that was read: they count on from there. */
+  let liveSince: { elapsed: number; at: number } | null = null;
+  /** The rows of its screen shown under the working line. */
+  let peek: string[] = [];
+  /**
+   * When rows left on show after the agent stopped come down, 0 while it works: the reply they are the end of is
+   * listed a moment after the stop, and until then (or this time) they stay, so nothing blinks out in between.
+   */
+  let peekUntil = 0;
+  /** When items last joined the list: rows whose item came with the stop have nothing left to wait for. */
+  let arrivedAt = 0;
   /** A send waiting for its `conv-result`, in the tab shown, and the conversation it went to: Send stays off, so a double tap pastes once. */
   let pending: { req: string; text: string; to: string; timer: ReturnType<typeof setTimeout> } | null = null;
   /** The messages sent from each tab that its transcript hasn't shown yet: drawn after the last item, until their own item comes. */
@@ -247,7 +264,13 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
   /** The messages on their way, after the last item: never among the items, which are the transcript's alone. */
   const outEl = el("div", "conv-list conv-outgoing-list");
   outEl.hidden = true;
-  body.append(older, list, outEl, workingEl, empty);
+  /** The last rows of the agent's screen, under the working line: what it is drawing now, to look at only. */
+  const peekEl = el("div", "conv-peek");
+  peekEl.hidden = true;
+  peekEl.setAttribute("aria-hidden", "true");
+  const peekText = el("pre", "conv-peek-text");
+  peekEl.append(peekText);
+  body.append(older, list, outEl, workingEl, peekEl, empty);
   const newBtn = button("conv-new", "New messages ↓");
   newBtn.hidden = true;
   /** The tab's terminal, read-only, over the list: from `⋯`, the card's offer, or in place of a tab with no agent. */
@@ -767,11 +790,30 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
     older.textContent = asking !== null ? "Loading earlier messages…" : start > 0 ? "Show earlier messages" : "Start of the conversation";
   }
 
+  /** No rows of the agent's screen are shown any more. */
+  function dropPeek() {
+    peek = [];
+    peekUntil = 0;
+  }
+
+  /** The agent stopped, or its screen shows nothing to read: rows on show stay a moment for their item to take their place. */
+  function lingerPeek() {
+    if (peek.length === 0 || peekUntil !== 0) return;
+    if (Date.now() - arrivedAt < PEEK_SAME_LOOK_MS) dropPeek();
+    else peekUntil = Date.now() + PEEK_LINGER_MS;
+  }
+
   function paintWorking() {
     const stuck = atEnd();
     const on = working && !!agent && !detached;
     workingEl.hidden = !on;
-    if (on) workingText.textContent = workingLine(items, Date.now()) ?? "Working";
+    if (on) workingText.textContent = liveLine(items, live, liveSince, Date.now());
+    if (peekUntil !== 0 && Date.now() >= peekUntil) dropPeek();
+    const rows = (on || peekUntil !== 0) && !!agent && !detached ? peek.join("\n") : "";
+    peekEl.hidden = rows === "";
+    if (peekText.textContent !== rows) peekText.textContent = rows;
+    // Taller than its room, its top fades: the newest rows are the ones in sight.
+    peekEl.classList.toggle("clipped", rows !== "" && peekText.scrollHeight > peekEl.clientHeight + 1);
     if (stuck && !detached) toEnd();
   }
 
@@ -1120,6 +1162,9 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
       card = null;
       screen = false;
       working = false;
+      live = null;
+      liveSince = null;
+      dropPeek();
     }
     conversation = m.conversation;
     start = m.start;
@@ -1151,6 +1196,9 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
     keepOrphans(incoming);
     // A message on its way whose own item just came: the item takes its place.
     const arrived = incoming.filter((i): i is ConvItem => i.kind !== "step-result" && !had.has(i.id));
+    // Rows kept on show after the agent stopped: what they were of is listed now.
+    if (arrived.length > 0) arrivedAt = Date.now();
+    if (arrived.length > 0 && peekUntil !== 0) dropPeek();
     if (windowId && outgoingNow().length > 0 && arrived.length > 0) setOutgoing(windowId, unsettled(outgoingNow(), arrived));
     paintBody();
     paintWorking();
@@ -1265,6 +1313,12 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
           card = m.card;
           screen = m.screen;
           working = m.working;
+          // What its screen showed was of the turn that ended.
+          if (!working) {
+            live = null;
+            liveSince = null;
+            lingerPeek();
+          }
           waiting.show(card, screen, agent, m.conversation);
           // A dialog is up: the desk's draft and its Replace are for later.
           if (asked()) draftEl.hidden = true;
@@ -1272,6 +1326,21 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
           paintWorking();
           paintOutgoing();
           if (stuck && !detached) toEnd();
+        }
+        return true;
+      case "conv-live":
+        // As for a card: one read for a conversation no longer shown is dropped.
+        if (readForShown(m, { windowId, conversation })) {
+          live = m.live;
+          if (!live) {
+            liveSince = null;
+            lingerPeek();
+          } else {
+            if (live.elapsed !== undefined) liveSince = { elapsed: live.elapsed, at: Date.now() };
+            peek = live.rows;
+            peekUntil = 0;
+          }
+          paintWorking();
         }
         return true;
       case "conv-result":
@@ -1322,6 +1391,9 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
       card = null;
       screen = false;
       working = false;
+      live = null;
+      liveSince = null;
+      dropPeek();
       stopping = null;
       dropPending();
       waiting.reset();

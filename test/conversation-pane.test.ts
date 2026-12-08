@@ -838,12 +838,12 @@ test("the block a working Claude draws is shown without the desk's hints, its bu
   const off = live("command");
   expect(off?.rows).toEqual([
     "Running the 20-line loop with 1-second sleeps · 4s",
-    '⎿  $ for i in $(seq 1 20); do echo "line $i of output"; sleep 1; done (4s · 4 lines)',
+    '└  $ for i in $(seq 1 20); do echo "line $i of output"; sleep 1; done (4s · 4 lines)',
   ]);
   expect(off).toMatchObject({ phase: "working", elapsed: 7, tokens: "240" });
   expect(live("command-bullet")?.rows).toEqual([
     "Running the 20-line loop with 1-second sleeps · 15s",
-    '⎿  $ for i in $(seq 1 20); do echo "line $i of output"; sleep 1; done (15s · 15 lines)',
+    '└  $ for i in $(seq 1 20); do echo "line $i of output"; sleep 1; done (15s · 15 lines)',
   ]);
   // The user's own prompt, the block above the row while Claude first thinks, is no news.
   expect(live("thinking")?.rows).toEqual([]);

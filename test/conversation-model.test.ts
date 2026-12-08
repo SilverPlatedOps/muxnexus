@@ -4,7 +4,7 @@ import { deviceView, followWorkspaces, offersViewSwitch, setDeviceView, setWorks
 import {
   answerMessage, CONV_ERROR, hitShown, pageFor, CARD_ARM_MS, cardArmedAt, cardButtons, cardTitle, clipAround, composedAs, conversationWindow, foldSteps, linkRows, mergeItems, readForShown, runLine, sendAs, stepLine, stuckToBottom, TERMINAL_MESSAGES,
   withLocalActive, wordsOptional, workingLine, writtenElsewhere,
-  expireOutgoing, OUTGOING_IDLE_MS, outgoingTag, outgoingText, settles, unsettled, unsettledOnLoad, type Outgoing,
+  expireOutgoing, liveLine, OUTGOING_IDLE_MS, outgoingTag, outgoingText, settles, unsettled, unsettledOnLoad, type Outgoing,
 } from "../src/client/conversation/model";
 import { adapterFor } from "../src/server/conversation/adapter";
 import type { AgentKind } from "../src/shared/chat";
@@ -550,4 +550,19 @@ test("an outgoing bubble says where it is, and the files that went with its word
   expect(outgoingText(out({ text: "", files: 1 }))).toBe("1 file");
   expect(outgoingText(out({ text: " ", files: 3 }))).toBe("3 files");
   expect(outgoingText(out())).toBe("run the tests");
+});
+
+test("the working line: the running step names itself, else what the agent's own screen says, its seconds counted on", () => {
+  const step: ConvItem = { id: "s", kind: "step", at: "2026-11-13T10:00:00.000Z", tool: "Bash", summary: "Ran bun test", input: "bun test" };
+  const t = Date.parse("2026-11-13T10:00:05.000Z");
+  // A step still running says what runs, whatever the screen's row says.
+  expect(liveLine([step], { phase: "working", elapsed: 9, tokens: "240", rows: [] }, { elapsed: 9, at: t }, t)).toBe("Running bun test");
+  expect(liveLine([], null, null, t)).toBe("Working");
+  expect(liveLine([], { phase: "thinking", elapsed: 12, tokens: "1.2k", rows: [] }, { elapsed: 12, at: t }, t)).toBe("Thinking · 12s · 1.2k tokens");
+  // Read three seconds ago: the count carries on between reads.
+  expect(liveLine([], { phase: "working", elapsed: 21, tokens: "1.6k", rows: [] }, { elapsed: 21, at: t - 3400 }, t)).toBe("Working · 24s · 1.6k tokens");
+  // A reply being drawn shows no row to read the seconds from: the turn's count from before goes on.
+  expect(liveLine([], { phase: "working", rows: ["Tea is"] }, { elapsed: 58, at: t - 6000 }, t)).toBe("Working · 1m04s");
+  expect(liveLine([], { phase: "working", rows: [] }, null, t)).toBe("Working");
+  expect(liveLine([], { phase: "working", rows: [] }, { elapsed: 3725, at: t }, t)).toBe("Working · 1h02m");
 });

@@ -695,7 +695,8 @@ function liveRows(texts: string[], end: number, width: number): string[] {
   const rows: string[] = [];
   let wrapped = false;
   for (const t of block) {
-    const text = t.replace(/^(?:[●⏺] ?|  )/u, "");
+    // `⎿` (a step's own rows) is in few fonts: a phone draws a box for it.
+    const text = t.replace(/^(?:[●⏺] ?|  )/u, "").replace(/⎿/gu, "└");
     if (wrapped && rows.length > 0) rows[rows.length - 1] += ` ${text.trimStart()}`;
     else rows.push(text);
     wrapped = t.length >= width - WRAP_SLACK && !DRAWN.test(t);

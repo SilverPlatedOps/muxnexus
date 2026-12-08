@@ -845,7 +845,7 @@ describe("what a working agent's screen shows, for the phone", () => {
         t: "conv-live", windowId: "@1", conversation: "sess-1",
         live: { phase: "working", elapsed: 7, tokens: "240", rows: [
           "Running the 20-line loop with 1-second sleeps · 4s",
-          '⎿  $ for i in $(seq 1 20); do echo "line $i of output"; sleep 1; done (4s · 4 lines)',
+          '└  $ for i in $(seq 1 20); do echo "line $i of output"; sleep 1; done (4s · 4 lines)',
         ] },
       });
       state.screen = pane("claude-live-thinking");

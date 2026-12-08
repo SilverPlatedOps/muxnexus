@@ -2565,6 +2565,11 @@ select.na-input:disabled { color: var(--dim); }
 
 .conv-working { display: flex; align-items: center; gap: 8px; min-height: 32px; margin-top: 10px; color: var(--muted); font-size: 11.5px; }
 .conv-working-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The last rows of the agent's own screen, under the working line: at most seven lines, the newest in sight. */
+.conv-peek { display: flex; flex-direction: column; justify-content: flex-end; max-height: calc(7 * 1.45 * 11px); margin: 0 0 4px 23px; padding-left: 9px; overflow: hidden; border-left: 1px solid var(--edge); }
+.conv-peek[hidden] { display: none; }
+.conv-peek.clipped { -webkit-mask-image: linear-gradient(to bottom, transparent, #000 2.4em); mask-image: linear-gradient(to bottom, transparent, #000 2.4em); }
+.conv-peek-text { flex: none; margin: 0; color: var(--muted); font: 11px/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .conv-new {
   position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); height: 44px; padding: 0 18px;
   background: var(--accent); border: 0; border-radius: 22px; color: var(--on-accent, var(--chrome)); font: 700 12px var(--mono); cursor: pointer;
