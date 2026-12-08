@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Aditya Wirya Darma. Additional terms: see NOTICE.
 
-import type { Card, CardOption, ConvError, ConvItem, StepResult } from "../../shared/conversation";
+import type { Card, CardOption, ConvError, ConvItem, Live, StepResult } from "../../shared/conversation";
 import type { ClientMessage, SessionInfo, WindowInfo } from "../../shared/protocol";
 import { formatElapsed } from "../agent";
 
@@ -133,6 +133,30 @@ export function workingLine(items: ConvItem[], now: number): string | null {
     return elapsed ? `${words} · ${elapsed}` : words;
   }
   return null;
+}
+
+/** Seconds as a count that moves each second: `12s`, `1m04s`, `1h02m`. */
+function counted(secs: number): string {
+  if (secs < 60) return `${secs}s`;
+  const mins = Math.floor(secs / 60);
+  if (mins < 60) return `${mins}m${String(secs % 60).padStart(2, "0")}s`;
+  return `${Math.floor(mins / 60)}h${String(mins % 60).padStart(2, "0")}m`;
+}
+
+/**
+ * The working line's words. The step still running names itself, as before. Otherwise what the agent's own screen
+ * says of the turn (`live`): `Thinking · 12s · 1.2k tokens`, `Working · 21s · 1.6k tokens`, its seconds counted on
+ * from when they were last read (`since`: a reply being drawn shows none, and the turn's count carries on).
+ * With nothing read: `Working`.
+ */
+export function liveLine(items: ConvItem[], live: Live | null, since: { elapsed: number; at: number } | null, now: number): string {
+  const step = workingLine(items, now);
+  if (step) return step;
+  if (!live) return "Working";
+  const parts = [live.phase === "thinking" ? "Thinking" : "Working"];
+  if (since) parts.push(counted(since.elapsed + Math.max(0, Math.floor((now - since.at) / 1000))));
+  if (live.tokens) parts.push(`${live.tokens} tokens`);
+  return parts.join(" · ");
 }
 
 /**

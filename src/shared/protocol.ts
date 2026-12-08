@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Aditya Wirya Darma. Additional terms: see NOTICE.
 
 import type { AgentKind, Chat, ChatMode, ChatNotes, ChatSearchHit, ChatSummary } from "./chat";
-import type { Card, ChangedFile, ChangesError, ConvError, ConvItem, GenericKey, StepResult } from "./conversation";
+import type { Card, ChangedFile, ChangesError, ConvError, ConvItem, GenericKey, Live, StepResult } from "./conversation";
 
 export interface WindowInfo {
   /**
@@ -612,6 +612,12 @@ export type ServerMessage =
    * `working`: the agent is busy (offer Stop).
    */
   | { t: "conv-card"; windowId: string; conversation: string | null; card: Card | null; screen: boolean; working: boolean }
+  /**
+   * What the agent's own screen shows of the turn under way (`Live`), read once a tick while it works with no
+   * dialog up, and sent when it changed: for `conversation`, as `conv-card`. `rows` is empty while the screen shows
+   * nothing the list hasn't got already. `live` null: nothing to show (it stopped, or its screen can't be read).
+   */
+  | { t: "conv-live"; windowId: string; conversation: string | null; live: Live | null }
   /** Search hits in `conversation`, the one searched (as for `conv-page`). */
   | { t: "conv-search-result"; req: string; windowId: string; conversation: string | null; hits: { id: string; offset: number; snippet: string }[]; next?: number }
   /** Every URL in `conversation` once, pull requests first. */

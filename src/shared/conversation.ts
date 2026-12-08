@@ -58,6 +58,18 @@ export interface Card {
 }
 
 /**
+ * What an agent at work shows on its own screen, read to be looked at and nothing else (no key is ever sent on
+ * it): whether it is thinking, its own count of the turn's seconds and of the tokens written (as drawn: `240`,
+ * `1.2k`), and the last few rows of what it is drawing now, wraps joined. Any of it may be missing.
+ */
+export interface Live {
+  phase: "thinking" | "working";
+  elapsed?: number;
+  tokens?: string;
+  rows: string[];
+}
+
+/**
  * `working`: the desk's draft can't be cleared while the agent works (the key that clears it would interrupt).
  * `unsent`: the words were pasted, but Enter wasn't pressed: the screen changed, or the prompt never showed them, so
  * they may be waiting in the desk's prompt. `attachment`: a file attached is no longer on the server.

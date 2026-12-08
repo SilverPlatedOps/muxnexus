@@ -821,3 +821,50 @@ test("a Codex trust question whose folder and question wrap at 80 columns is sti
   expect(card).toMatchObject({ kind: "trust", detail: "/private/tmp/claude-501/shop-api/services/orders-service/src/main/java/com/example/shop/infrastructure", selected: 1 });
   expect(choices(card)).toEqual([[1, "Trust and continue"], [2, "Back to Agent Command Center"]]);
 });
+
+// Captured every 0.4 s from one turn of Claude Code 2.1.339 on a scratch tmux, 182 columns: a 20-second shell loop, then a reply.
+const live = (name: string) => adapterFor("claude").live(raw(`claude-live-${name}`));
+
+test("a working Claude's own row gives the phase, the seconds and the tokens, whatever else its bracket holds", () => {
+  // Its first half second: no bracket yet.
+  expect(live("bare")).toEqual({ phase: "working", rows: [] });
+  expect(live("thinking")).toMatchObject({ phase: "thinking", elapsed: 1, tokens: "35" });
+  // `thought for 1s` is over: not thinking, and never read as the turn's seconds.
+  expect(live("thought")).toMatchObject({ phase: "working", elapsed: 3, tokens: "232" });
+  expect(live("stop-hooks")).toMatchObject({ phase: "working", elapsed: 34, tokens: "2.3k" });
+});
+
+test("the block a working Claude draws is shown without the desk's hints, its bullet blinking or not", () => {
+  const off = live("command");
+  expect(off?.rows).toEqual([
+    "Running the 20-line loop with 1-second sleeps · 4s",
+    '└  $ for i in $(seq 1 20); do echo "line $i of output"; sleep 1; done (4s · 4 lines)',
+  ]);
+  expect(off).toMatchObject({ phase: "working", elapsed: 7, tokens: "240" });
+  expect(live("command-bullet")?.rows).toEqual([
+    "Running the 20-line loop with 1-second sleeps · 15s",
+    '└  $ for i in $(seq 1 20); do echo "line $i of output"; sleep 1; done (15s · 15 lines)',
+  ]);
+  // The user's own prompt, the block above the row while Claude first thinks, is no news.
+  expect(live("thinking")?.rows).toEqual([]);
+});
+
+test("a reply being drawn has no working row: its last paragraph is shown, the pane's wraps joined", () => {
+  const r = live("reply");
+  expect(r?.phase).toBe("working");
+  expect(r?.elapsed).toBeUndefined();
+  expect(r?.rows).toHaveLength(1);
+  expect(r?.rows[0]).toStartWith("Preparation matters as much as the leaf itself.");
+});
+
+test("a Claude that is idle, or waits on a dialog, has nothing live", () => {
+  expect(live("idle")).toBeNull();
+  expect(adapterFor("claude").live(raw("claude-bash-permission"))).toBeNull();
+  expect(adapterFor("claude").live("")).toBeNull();
+});
+
+test("a working Codex gives its seconds and no rows", () => {
+  expect(adapterFor("codex").live(raw("codex-working"))).toEqual({ phase: "working", elapsed: 7, rows: [] });
+  expect(adapterFor("codex").live(raw("codex-idle-empty"))).toBeNull();
+  expect(adapterFor("codex").live(raw("codex-approval"))).toBeNull();
+});

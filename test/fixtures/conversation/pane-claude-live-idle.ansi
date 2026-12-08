@@ -1,0 +1,42 @@
+
+[38;5;231m●[39m The command printed [38;5;153mline 1 of output[39m through [38;5;153mline 20 of output[39m, one per second, and exited cleanly.
+
+  [1;3;4mTea: A Small Cup, A Long History[0m
+
+  Tea is one of the oldest drinks people still make, and its story begins in southwest China, where a popular legend credits the emperor Shennong with discovering it when leaves
+  drifted into his boiling water. Whatever the truth of that tale, tea was prized for medicine and pleasure centuries before it travelled along trade routes to Korea, Japan, Persia,
+  and eventually Europe, where merchants turned it into a fashionable commodity.
+
+  What makes tea remarkable is how much variety comes from a single plant, [3mCamellia sinensis[0m. Its leaves become green, white, oolong, black, or dark tea depending on how they are
+  withered, rolled, and oxidized. Growing region, altitude, soil, and harvest season add further differences, so a spring Darjeeling and a Sichuan green can taste as unlike each
+  other as a crisp white wine and a stout.
+
+  ┌────────┬───────────┬─────────────────┐
+  │ Style  │ Oxidation │ Typical flavor  │
+  ├────────┼───────────┼─────────────────┤
+  │ Green  │ Minimal   │ Grassy, vegetal │
+  ├────────┼───────────┼─────────────────┤
+  │ Oolong │ Partial   │ Floral, toasty  │
+  ├────────┼───────────┼─────────────────┤
+  │ Black  │ Full      │ Malty, bold     │
+  └────────┴───────────┴─────────────────┘
+
+  Preparation matters as much as the leaf itself. Green tea scalded at a rolling boil turns bitter and grassy, while delicate white tea rewards water kept well below boiling. Steep
+  times are a matter of taste, but a starting point helps. Leave the leaves too long and tannins dominate; cut them short and the cup tastes thin. Water matters too, since soft,
+  fresh water shows the leaf's character better than heavily chlorinated tap water. A rough guide:
+
+  Green tea:   80 °C water, 2 min
+  Black tea:   95 °C water, 4 min
+
+  Tea also invites ritual. The Japanese tea ceremony, or chanoyu, turns preparation into a discipline of attention, with every movement of the whisk and every placement of the bowl
+  deliberate. British afternoon tea turned an ordinary break into a social institution, complete with sandwiches and cake. The two traditions look nothing alike, yet both show that
+  tea is less about caffeine than about pausing long enough to notice what is in the cup. That pause may be the most valuable thing the leaf has ever offered.
+
+[38;5;246m✻[39m [38;5;246mSautéed for 34s · done 10:34 AM[39m
+
+[38;5;244m──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m❯ 
+[38;5;244m──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[0m  demo shop-orders ▸7681                                                    haiku
+[0m  ctx ░░|░░░░░░░░ 0/1M
+  [38;5;220m⏵⏵ auto mode on[38;5;246m (shift+tab to cycle)[39m
