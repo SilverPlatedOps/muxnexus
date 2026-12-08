@@ -3,7 +3,7 @@
 
 import { stat } from "node:fs/promises";
 import type { AgentKind } from "../../shared/chat";
-import type { Card, GenericKey } from "../../shared/conversation";
+import type { Card, GenericKey, Live } from "../../shared/conversation";
 import type { ServerMessage } from "../../shared/protocol";
 import { believedState, type Tmux, type WindowAgentInfo } from "../tmux";
 import { adapterFor } from "./adapter";
@@ -41,9 +41,21 @@ interface Sub {
   end: number | null;
   /** The last `conv-card` sent, as `conversation|fingerprint|selected|screen|working`. */
   card: string | null;
+  /** The last `conv-live` sent, as JSON ("" for null); null before any. */
+  live: string | null;
+  /**
+   * The block the agent's screen showed when the list last got items, timers aside (`steadyRows`): shown again it
+   * is no news, since the list has it. Null until the first look of a turn, which is taken as told.
+   */
+  told: string | null;
   /** A read for it is under way: the timer skips it rather than read twice. */
   busy: boolean;
 }
+
+/** A row's timer, which the agent redraws each second: `Running the tests · 15s`, `$ make (15s · 15 lines)`. */
+const ROW_TIMER = /(?: · (?:\d+[hms] ?)+|\s*\((?:\d+[hms] ?)+(?: · [^)]*)?\))$/u;
+/** The rows with their timers taken off: what they say, however long it has run. */
+const steadyRows = (rows: string[]): string => rows.map((r) => r.replace(ROW_TIMER, "")).join("\n");
 
 /** A second answer to the same dialog this soon is a double tap: it would answer whatever came next. */
 const ANSWER_AGAIN_MS = 2000;
@@ -123,27 +135,35 @@ export function createConversationHub({ tmux: given, pollMs = 1000 }: { tmux: Hu
     // The last page, never a read from 0 forward: a file can be tens of megabytes.
     const page = kind && path ? await readPage(kind, path, {}).catch(() => null) : null;
     if (!current(ws, sub) || (retry && !page)) return;
-    Object.assign(sub, { kind, conversation: info ? conversationOf(info) : null, pane: info?.paneId ?? null, path, end: page?.end ?? null, card: null });
+    Object.assign(sub, { kind, conversation: info ? conversationOf(info) : null, pane: info?.paneId ?? null, path, end: page?.end ?? null, card: null, live: null, told: null });
     send(ws, {
       t: "conv", windowId: sub.windowId, agent: sub.kind, conversation: sub.conversation, ...(info?.fresh ? { fresh: true } : {}),
       items: page?.items ?? [], start: page?.start ?? 0, end: page?.end ?? 0,
     });
   }
 
-  /** Rows appended since the last read, as `conv-items`. A file shorter than what was read was replaced: sent afresh. */
-  async function appended(ws: HubSocket, sub: Sub, info: WindowAgentInfo | null) {
-    if (!sub.kind || !sub.path) return;
+  /**
+   * Rows appended since the last read, as `conv-items`. A file shorter than what was read was replaced: sent afresh.
+   * True when the list may have got something.
+   */
+  async function appended(ws: HubSocket, sub: Sub, info: WindowAgentInfo | null): Promise<boolean> {
+    const afresh = async (retry = false) => {
+      await load(ws, sub, info, retry);
+      return true;
+    };
+    if (!sub.kind || !sub.path) return false;
     const size = (await stat(sub.path).catch(() => null))?.size;
-    if (size === undefined) return;
-    if (sub.end === null) return load(ws, sub, info, true);
-    if (size < sub.end) return load(ws, sub, info);
-    if (size === sub.end) return;
+    if (size === undefined) return false;
+    if (sub.end === null) return afresh(true);
+    if (size < sub.end) return afresh();
+    if (size === sub.end) return false;
     const page = await readSince(sub.kind, sub.path, sub.end);
-    if (!current(ws, sub)) return;
+    if (!current(ws, sub)) return false;
     // readSince starts over from 0 on a file shorter than asked: it was replaced between the two looks.
-    if (page.start !== sub.end) return load(ws, sub, info);
+    if (page.start !== sub.end) return afresh();
     sub.end = page.end;
     if (page.items.length > 0) send(ws, { t: "conv-items", windowId: sub.windowId, items: page.items });
+    return page.items.length > 0;
   }
 
   /**
@@ -152,20 +172,24 @@ export function createConversationHub({ tmux: given, pollMs = 1000 }: { tmux: Hu
    * (`afterStop`: an Esc before any output leaves nothing else to go by);
    * anything a card can't answer shows Screen.
    */
-  async function card(ws: HubSocket, sub: Sub, info: WindowAgentInfo | null) {
+  async function card(ws: HubSocket, sub: Sub, info: WindowAgentInfo | null, news: boolean) {
     let card: Card | null = null;
     let screen = false;
+    /** The pane as captured in this look, once it has been: null when that failed. */
+    let shot: string | null | undefined;
     // Not the raw stamp: an interrupt leaves it `running` (or `input`, Esc on a prompt) with no hook to move it.
     const state = info ? await believedState(info) : undefined;
     let working = state === "running";
     if (info && state === "running" && stoppedSince(sub.windowId, info)) {
-      const read = await tmux.capturePane(info.paneId).then((ansi) => adapterFor(info.kind).readPane(ansi)).catch(() => null);
+      shot = await tmux.capturePane(info.paneId).catch(() => null);
+      const read = shot === null ? null : adapterFor(info.kind).readPane(shot);
       working = afterStop(sub.windowId, info, state, read) === "running";
     }
     // A fresh agent has no stamp to say it waits: its pane is read for whatever it shows (a trust question, an update
     // notice), and nothing drawn yet is an agent still starting, waiting on nothing.
     if (info && (state === "input" || info.fresh)) {
-      const ansi = await tmux.capturePane(info.paneId).catch(() => null);
+      const ansi = shot !== undefined ? shot : await tmux.capturePane(info.paneId).catch(() => null);
+      shot = ansi;
       const read = ansi === null ? null : adapterFor(info.kind).readPane(ansi);
       card = read?.dialog ?? null;
       working ||= read?.working ?? false;
@@ -181,9 +205,38 @@ export function createConversationHub({ tmux: given, pollMs = 1000 }: { tmux: Hu
     // The card is the conversation's the pane was read with: a tap on it answers that one only.
     const conversation = info ? conversationOf(info) : null;
     const key = `${conversation ?? ""}|${card?.fingerprint ?? ""}|${card?.selected ?? ""}|${screen}|${working}`;
-    if (!current(ws, sub) || key === sub.card) return;
-    sub.card = key;
-    send(ws, { t: "conv-card", windowId: sub.windowId, conversation, card, screen, working });
+    if (!current(ws, sub)) return;
+    if (key !== sub.card) {
+      sub.card = key;
+      send(ws, { t: "conv-card", windowId: sub.windowId, conversation, card, screen, working });
+    }
+    await live(ws, sub, working && !card && !screen ? info : null, conversation, shot, news);
+  }
+
+  /**
+   * What a working agent's own screen shows of its turn, sent when it changed: for the phone to show, never to key
+   * on. `info`: the agent, while it works with no dialog up; null sends that there is nothing, once. `shot`: the
+   * pane if this look captured it already. `news`: the list just got items, so the block on screen now is told.
+   * Its rows go out only while they say more than the list has: a block not told yet, or one whose timer runs.
+   */
+  async function live(ws: HubSocket, sub: Sub, info: WindowAgentInfo | null, conversation: string | null, shot: string | null | undefined, news: boolean) {
+    let now: Live | null = null;
+    if (info) {
+      const ansi = shot !== undefined ? shot : await tmux.capturePane(info.paneId).catch(() => null);
+      // A pane that can't be read says nothing new: what was sent stands.
+      if (ansi === null || !current(ws, sub)) return;
+      now = adapterFor(info.kind).live(ansi);
+    }
+    if (!now) sub.told = null;
+    else {
+      const block = steadyRows(now.rows);
+      if (news || sub.told === null) sub.told = block;
+      if (block === sub.told && !now.rows.some((r) => ROW_TIMER.test(r))) now = { ...now, rows: [] };
+    }
+    const key = now ? JSON.stringify(now) : "";
+    if (key === (sub.live ?? "")) return;
+    sub.live = key;
+    send(ws, { t: "conv-live", windowId: sub.windowId, conversation, live: now });
   }
 
   const sameTab = (sub: Sub, info: WindowAgentInfo | null) =>
@@ -202,9 +255,10 @@ export function createConversationHub({ tmux: given, pollMs = 1000 }: { tmux: Hu
     try {
       const info = await tmux.agentOfWindow(sub.windowId);
       if (!current(ws, sub)) return;
-      if (sameTab(sub, info)) await appended(ws, sub, info);
+      let news = true;
+      if (sameTab(sub, info)) news = await appended(ws, sub, info);
       else await load(ws, sub, info);
-      if (current(ws, sub)) await card(ws, sub, info);
+      if (current(ws, sub)) await card(ws, sub, info, news);
     } catch {
       // A file or pane that vanished mid-read: the next tick reads again.
     } finally {
@@ -256,14 +310,14 @@ export function createConversationHub({ tmux: given, pollMs = 1000 }: { tmux: Hu
   return {
     /** Shows `windowId`'s conversation on `ws`, in place of any other, then keeps it current. */
     async open(ws: HubSocket, windowId: string) {
-      const sub: Sub = { windowId, kind: null, conversation: null, pane: null, path: null, end: null, card: null, busy: true };
+      const sub: Sub = { windowId, kind: null, conversation: null, pane: null, path: null, end: null, card: null, live: null, told: null, busy: true };
       subs.set(ws, sub);
       sync();
       try {
         const info = await tmux.agentOfWindow(windowId);
         if (!current(ws, sub)) return;
         await load(ws, sub, info);
-        if (current(ws, sub)) await card(ws, sub, info);
+        if (current(ws, sub)) await card(ws, sub, info, true);
       } finally {
         sub.busy = false;
       }

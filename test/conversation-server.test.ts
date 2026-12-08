@@ -257,17 +257,21 @@ describe("the conversation hub", () => {
     }
   });
 
-  test("the pane is read only while the stamp says waiting", async () => {
+  test("a card is read from the pane only while the stamp says waiting; a working agent's is looked at for the live line alone, an idle one's never", async () => {
     const { state, tmux } = fakeTmux(claude(transcript(), "running"), pane("claude-bash-permission"));
     const hub = createConversationHub({ tmux, pollMs: 30 });
     const ws = socket();
     try {
       await hub.open(ws, "@1");
+      // The dialog on screen is no card under a running stamp, and nothing live either: it is not the agent's prompt.
       expect(ws.last("conv-card")).toEqual({ t: "conv-card", windowId: "@1", conversation: "sess-1", card: null, screen: false, working: true });
+      expect(ws.all("conv-live")).toEqual([]);
       state.agent = claude(transcript(), "done");
       await waitFor(() => ws.last("conv-card")?.working === false, 1000, "idle");
       expect(ws.last("conv-card")).toMatchObject({ card: null, screen: false });
-      expect(state.captures).toBe(0);
+      const read = state.captures;
+      await sleep(150);
+      expect(state.captures).toBe(read);
     } finally {
       hub.stop();
     }
@@ -824,6 +828,77 @@ describe("a tab's first screens, before any hook has run", () => {
       expect(state.writes).toEqual(["keys %1 C-c", "paste %1 hi", "keys %1 Enter"]);
     } finally {
       hub.stop();
+    }
+  });
+});
+
+describe("what a working agent's screen shows, for the phone", () => {
+  test("goes out while the agent works, follows the screen, and says once that it stopped", async () => {
+    const path = transcript();
+    const { state, tmux } = fakeTmux(claude(path, "running"), pane("claude-live-command"));
+    const hub = createConversationHub({ tmux, pollMs: 30 });
+    const ws = socket();
+    try {
+      await hub.open(ws, "@1");
+      // A block whose timer runs is shown though the list has its step: how long, how many lines.
+      expect(ws.last("conv-live")).toEqual({
+        t: "conv-live", windowId: "@1", conversation: "sess-1",
+        live: { phase: "working", elapsed: 7, tokens: "240", rows: [
+          "Running the 20-line loop with 1-second sleeps · 4s",
+          '⎿  $ for i in $(seq 1 20); do echo "line $i of output"; sleep 1; done (4s · 4 lines)',
+        ] },
+      });
+      state.screen = pane("claude-live-thinking");
+      await waitFor(() => ws.last("conv-live")?.live?.phase === "thinking", 1000, "the thinking row");
+      expect(ws.last("conv-live")!.live).toEqual({ phase: "thinking", elapsed: 1, tokens: "35", rows: [] });
+      state.agent = claude(path, "done");
+      state.screen = pane("claude-live-idle");
+      await waitFor(() => ws.last("conv-live")?.live === null, 1000, "the stop");
+      const sent = ws.all("conv-live").length;
+      await sleep(150);
+      expect(ws.all("conv-live").length).toBe(sent);
+    } finally {
+      hub.stop();
+    }
+  });
+
+  test("its rows are sent only while they say more than the list: gone on the tick the item arrives", async () => {
+    const path = transcript();
+    // The first look of a turn is taken as told: the block on screen was there before.
+    const { state, tmux } = fakeTmux(claude(path, "running"), pane("claude-live-thought"));
+    const hub = createConversationHub({ tmux, pollMs: 30 });
+    const ws = socket();
+    try {
+      await hub.open(ws, "@1");
+      expect(ws.last("conv-live")!.live).toEqual({ phase: "working", elapsed: 3, tokens: "232", rows: [] });
+      // The reply is being drawn: its last paragraph is news.
+      state.screen = pane("claude-live-reply");
+      await waitFor(() => (ws.last("conv-live")?.live?.rows.length ?? 0) > 0, 1000, "the reply's rows");
+      expect(ws.last("conv-live")!.live!.rows[0]).toStartWith("Preparation matters as much as the leaf itself.");
+      // Its item arrives: the list has it, so the same rows are no news.
+      appendFileSync(path, reply("a-live", "Preparation matters as much as the leaf itself."));
+      await waitFor(() => ws.all("conv-items").length > 0, 1000, "the reply's item");
+      await waitFor(() => ws.last("conv-live")?.live?.rows.length === 0, 1000, "the rows gone");
+      expect(ws.sent.findLastIndex((m) => m.t === "conv-live")).toBeGreaterThan(ws.sent.findLastIndex((m) => m.t === "conv-items"));
+    } finally {
+      hub.stop();
+    }
+  });
+
+  test("nothing is sent while a dialog is up, or for a pane that can't be read", async () => {
+    const asked = fakeTmux(claude(transcript(), "input"), pane("claude-bash-permission"));
+    const gone = fakeTmux(claude(transcript(), "running"), pane("claude-live-command"));
+    gone.tmux.capturePane = async () => { throw new Error("no such pane"); };
+    for (const { tmux } of [asked, gone]) {
+      const hub = createConversationHub({ tmux, pollMs: 30 });
+      const ws = socket();
+      try {
+        await hub.open(ws, "@1");
+        await sleep(120);
+        expect(ws.all("conv-live")).toEqual([]);
+      } finally {
+        hub.stop();
+      }
     }
   });
 });
