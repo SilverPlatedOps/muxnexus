@@ -4,6 +4,7 @@ import { deviceView, followWorkspaces, offersViewSwitch, setDeviceView, setWorks
 import {
   answerMessage, CONV_ERROR, hitShown, pageFor, CARD_ARM_MS, cardArmedAt, cardButtons, cardTitle, clipAround, composedAs, conversationWindow, foldSteps, linkRows, mergeItems, readForShown, runLine, sendAs, stepLine, stuckToBottom, TERMINAL_MESSAGES,
   withLocalActive, wordsOptional, workingLine, writtenElsewhere,
+  expireOutgoing, OUTGOING_IDLE_MS, outgoingTag, outgoingText, settles, unsettled, unsettledOnLoad, type Outgoing,
 } from "../src/client/conversation/model";
 import { adapterFor } from "../src/server/conversation/adapter";
 import type { AgentKind } from "../src/shared/chat";
@@ -470,4 +471,73 @@ test("a step's text is cut to the clip, or, for a search match past it, to a win
   const tail = clipAround(`${"a".repeat(9000)}NEEDLE`, 4000, "needle");
   expect(tail.text).toBe(`… 5006 characters before\n${"a".repeat(3994)}NEEDLE`);
   expect(tail.text.slice(tail.at!, tail.at! + 6)).toBe("NEEDLE");
+});
+
+const out = (o: Partial<Outgoing> = {}): Outgoing => ({ req: "send-1", text: "run the tests", files: 0, to: "c1", after: null, state: "sent", ...o });
+const mine = (id: string, text: string, queued = false): ConvItem => ({ id, kind: "you", at: "", text, ...(queued ? { queued: true } : {}) });
+
+test("a sent message is settled by the user's own words in the transcript, however they were wrapped", () => {
+  expect(settles(out(), mine("a", "run the tests"))).toBe(true);
+  expect(settles(out(), mine("a", "run  the\ntests", true))).toBe(true);
+  expect(settles(out(), mine("a", "run the linter"))).toBe(false);
+  // The agent's own words, or a step, are never the user's message.
+  expect(settles(out(), { id: "a", kind: "agent", at: "", text: "run the tests" })).toBe(false);
+  expect(settles(out(), { id: "a", kind: "step", at: "", tool: "Bash", summary: "Ran run the tests", input: "run the tests" })).toBe(false);
+});
+
+test("words sent with files, and messages queued together, are found inside the one item they became", () => {
+  expect(settles(out({ files: 1 }), mine("a", "run the tests\n/home/me/uploads/log.txt"))).toBe(true);
+  expect(settles(out({ files: 1 }), mine("a", "run the tests [Image #3]"))).toBe(true);
+  const both = mine("a", "run the tests\nthen push", true);
+  expect(unsettled([out(), out({ req: "send-2", text: "then push" })], [both])).toEqual([]);
+});
+
+test("files sent alone are settled by the user's next message or images, a slash command by anything", () => {
+  const files = out({ text: "", files: 2 });
+  expect(settles(files, { id: "a", kind: "images", at: "", paths: ["/tmp/a.png"] })).toBe(true);
+  expect(settles(files, mine("a", "[Image #1]"))).toBe(true);
+  expect(settles(files, { id: "a", kind: "agent", at: "", text: "ok" })).toBe(false);
+  expect(settles(out({ text: "/compact" }), { id: "a", kind: "notice", at: "", text: "Conversation compacted" })).toBe(true);
+});
+
+test("the same words sent twice: the second is not settled by the first's item", () => {
+  const first = out({ text: "continue" });
+  const listed = [mine("a", "continue")];
+  // Appended items: only what arrived after the send is looked at, so nothing here settles the second.
+  const second = out({ req: "send-2", text: "continue", after: "a" });
+  expect(unsettled([second], [])).toEqual([second]);
+  expect(unsettledOnLoad([second], listed, "c1", "none")).toEqual([second]);
+  expect(unsettledOnLoad([second], [...listed, mine("b", "continue")], "c1", "none")).toEqual([]);
+  expect(unsettledOnLoad([first], listed, "c1", "none")).toEqual([]);
+});
+
+test("a list read anew drops what was sent to another conversation, and keeps a fresh agent's first message", () => {
+  expect(unsettledOnLoad([out({ to: "c0" })], [], "c1", "none")).toEqual([]);
+  const first = out({ to: "none" });
+  expect(unsettledOnLoad([first], [], null, "none")).toEqual([first]);
+  expect(unsettledOnLoad([first], [mine("a", "run the tests")], "c1", "none")).toEqual([]);
+  // The item it was sent after is paged out: any item may be it.
+  expect(unsettledOnLoad([out({ after: "gone" })], [mine("z", "run the tests")], "c1", "none")).toEqual([]);
+});
+
+test("a sent message with no item is dropped once the agent has been idle ten seconds, never while it works or is still sending", () => {
+  const sending = out({ state: "sending" });
+  expect(expireOutgoing([sending], false, 0)).toEqual([sending]);
+  const idle = expireOutgoing([out()], false, 1000);
+  expect(idle).toEqual([out({ idleSince: 1000 })]);
+  expect(expireOutgoing(idle, false, 1000 + OUTGOING_IDLE_MS - 1)).toEqual(idle);
+  expect(expireOutgoing(idle, false, 1000 + OUTGOING_IDLE_MS)).toEqual([]);
+  // The agent works again: the wait starts over.
+  expect(expireOutgoing(idle, true, 5000)).toEqual([out({ idleSince: undefined })]);
+});
+
+test("an outgoing bubble says where it is, and the files that went with its words", () => {
+  expect(outgoingTag(out({ state: "sending" }), false)).toBe("Sending…");
+  expect(outgoingTag(out(), true)).toBe("queued");
+  expect(outgoingTag(out(), false)).toBe("");
+  expect(outgoingTag(out({ files: 2 }), true)).toBe("queued · 2 files");
+  expect(outgoingTag(out({ text: "", files: 1 }), false)).toBe("");
+  expect(outgoingText(out({ text: "", files: 1 }))).toBe("1 file");
+  expect(outgoingText(out({ text: " ", files: 3 }))).toBe("3 files");
+  expect(outgoingText(out())).toBe("run the tests");
 });
