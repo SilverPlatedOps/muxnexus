@@ -4,6 +4,7 @@
 import type { Card, CardOption, ConvError, ConvItem, Live, StepResult } from "../../shared/conversation";
 import type { ClientMessage, SessionInfo, WindowInfo } from "../../shared/protocol";
 import { formatElapsed } from "../agent";
+import { toolName } from "../../shared/steps";
 
 /**
  * The tab the conversation view shows for a workspace: the one asked for if it
@@ -58,13 +59,37 @@ export function mergeItems(list: ConvItem[], incoming: (ConvItem | StepResult)[]
   });
 }
 
+/**
+ * A step's input as shown when it is opened: a Claude command as the command itself rather than the JSON around it
+ * (its description is the step's line); anything else as it came.
+ */
+export function shownInput(it: { tool: string; input: string }): string {
+  if (it.tool !== "Bash" || !it.input.startsWith("{")) return it.input;
+  try {
+    const a = JSON.parse(it.input) as { command?: unknown };
+    return typeof a.command === "string" ? a.command : it.input;
+  } catch {
+    return it.input;
+  }
+}
+
 /** A step's line in the past tense, as the server words it, turned to what is happening now. */
-const NOW: Record<string, string> = { Ran: "Running", Edited: "Editing", Wrote: "Writing", Read: "Reading", Searched: "Searching" };
+const NOW: Record<string, string> = {
+  Ran: "Running", Edited: "Editing", Wrote: "Writing", Read: "Reading", Searched: "Searching", Fetched: "Fetching", Delegated: "Delegating",
+  Added: "Adding", Started: "Starting", Finished: "Finishing", Removed: "Removing", Updated: "Updating", Used: "Using", Loaded: "Loading",
+  Asked: "Asking", Messaged: "Messaging", Sent: "Sending", Viewed: "Viewing", Waited: "Waiting", Listed: "Listing",
+};
 /** The same, turned to what was tried. */
-const TRIED: Record<string, string> = { Ran: "Run", Edited: "Edit", Wrote: "Write", Read: "Read", Searched: "Search" };
+const TRIED: Record<string, string> = {
+  Ran: "Run", Edited: "Edit", Wrote: "Write", Read: "Read", Searched: "Search", Fetched: "Fetch", Delegated: "Delegate",
+  Added: "Add", Started: "Start", Finished: "Finish", Removed: "Remove", Updated: "Update", Used: "Use", Loaded: "Load",
+  Asked: "Ask", Messaged: "Message", Sent: "Send", Viewed: "View", Waited: "Wait", Listed: "List",
+};
 
 /** A step's line: as the server words it, or for one that failed or was denied what was tried (`Write note.txt`), never `Wrote`. */
 export function stepLine(it: Extract<ConvItem, { kind: "step" }>): string {
+  // The agent's own words for it, where it gave some: "Run the tests" says more than the command.
+  if (it.detail) return it.detail;
   if (!it.result || it.result.ok) return it.summary;
   const verb = /^(\S+) (.+)$/.exec(it.summary);
   return verb && TRIED[verb[1]!] ? `${TRIED[verb[1]!]} ${verb[2]}` : it.summary;
@@ -98,6 +123,10 @@ export function foldSteps(items: ConvItem[], apart: (s: Step) => boolean): (Conv
 /** What a run calls each kind of step, one and several, by the verb the server words its line with. */
 const NOUN: Record<string, [string, string]> = {
   Ran: ["command", "commands"], Edited: ["edit", "edits"], Wrote: ["edit", "edits"], Read: ["file read", "files read"], Searched: ["search", "searches"],
+  Fetched: ["page", "pages"], Delegated: ["agent", "agents"], Added: ["task update", "task updates"], Started: ["task update", "task updates"],
+  Finished: ["task update", "task updates"], Removed: ["task update", "task updates"], Updated: ["task update", "task updates"],
+  Used: ["skill", "skills"], Loaded: ["tool load", "tool loads"], Asked: ["question", "questions"], Messaged: ["message", "messages"],
+  Sent: ["file sent", "files sent"], Viewed: ["image viewed", "images viewed"], Waited: ["wait", "waits"], Listed: ["agent list", "agent lists"],
 };
 
 const EARLIER: [string, string] = ["earlier step", "earlier steps"];
@@ -108,10 +137,12 @@ export function runLine(steps: Step[]): string {
   for (const s of steps) {
     // A step listed from its result alone (its call too far back to read) has no tool to name.
     const noun = NOUN[/^(\S+) /.exec(s.summary)?.[1] ?? ""] ?? (s.tool ? undefined : EARLIER);
-    const key = noun ? noun[1] : s.tool;
+    const key = noun ? noun[1] : toolName(s.tool);
+    // A Codex script that ran several commands counts each.
+    const n = Number(/^Ran (\d+) commands$/.exec(s.summary)?.[1] ?? 1);
     const k = kinds.get(key);
-    if (k) k.n++;
-    else kinds.set(key, { n: 1, noun });
+    if (k) k.n += n;
+    else kinds.set(key, { n, noun });
   }
   return [...kinds].map(([tool, { n, noun }]) => (noun ? `${n} ${noun[n === 1 ? 0 : 1]}` : n === 1 ? tool : `${tool} ×${n}`)).join(", ");
 }
@@ -128,7 +159,7 @@ export function workingLine(items: ConvItem[], now: number): string | null {
     if (it.kind !== "step") return null;
     if (it.result) continue;
     const verb = /^(\S+) (.+)$/.exec(it.summary);
-    const words = verb && NOW[verb[1]!] ? `${NOW[verb[1]!]} ${verb[2]}` : `Running ${it.summary}`;
+    const words = it.detail ?? (verb && NOW[verb[1]!] ? `${NOW[verb[1]!]} ${verb[2]}` : `Running ${it.summary}`);
     const elapsed = formatElapsed(it.at, now);
     return elapsed ? `${words} · ${elapsed}` : words;
   }
@@ -308,7 +339,7 @@ export function hitShown(item: ConvItem | undefined, find: string): boolean {
   if (!item) return false;
   if (item.kind !== "step" || item.result) return true;
   const q = find.toLowerCase();
-  return item.summary.toLowerCase().includes(q) || item.input.toLowerCase().includes(q);
+  return item.summary.toLowerCase().includes(q) || !!item.detail?.toLowerCase().includes(q) || item.input.toLowerCase().includes(q);
 }
 
 /** The page requests out: an older page (`more`) and the page around a search hit (`around`), by request id. */

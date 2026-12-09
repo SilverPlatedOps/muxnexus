@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Aditya Wirya Darma. Additional terms: see NOTICE.
 
 import { basename } from "node:path";
+import { toolName } from "../../shared/steps";
 
 /** The handle in a muxnexus room header at the start of `text`, else null. */
 export function peerOf(text: string): string | null {
@@ -27,22 +28,74 @@ export function plain(s: string): string {
     .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
 }
 
-/** One line saying what a tool did. */
+/** One line saying what a tool did, starting with a verb in the past tense where it has one (the page counts by it). */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function stepSummary(tool: string, input: any): string {
   const file = typeof input?.file_path === "string" ? basename(input.file_path) : "";
+  const text = (k: string) => (typeof input?.[k] === "string" ? (input[k] as string).trim() : "");
   switch (tool) {
     case "Bash": {
       const cmd = typeof input?.command === "string" ? input.command : typeof input?.cmd === "string" ? input.cmd : "";
       return cmd ? `Ran ${clip(cmd.split("\n")[0]!, 80)}` : tool;
     }
-    case "Edit": return file ? `Edited ${file}` : tool;
+    case "Edit":
+    case "MultiEdit": return file ? `Edited ${file}` : tool;
     case "Write": return file ? `Wrote ${file}` : tool;
     case "Read": return file ? `Read ${file}` : tool;
+    case "NotebookEdit": return text("notebook_path") ? `Edited ${basename(text("notebook_path"))}` : tool;
     case "Grep":
     case "Glob": return typeof input?.pattern === "string" ? `Searched ${clip(input.pattern, 80)}` : tool;
-    default: return tool;
+    case "WebSearch": return text("query") ? `Searched the web for ${clip(text("query"), 70)}` : tool;
+    case "WebFetch": {
+      try { return `Fetched ${clip(new URL(text("url")).host + new URL(text("url")).pathname.replace(/\/$/, ""), 70)}`; } catch { return "Fetched a page"; }
+    }
+    case "Agent":
+    case "Task": return text("description") ? `Delegated ${clip(text("description"), 70)}` : "Delegated to an agent";
+    case "TaskCreate": return text("subject") ? `Added task ${clip(text("subject"), 70)}` : "Added a task";
+    case "TaskUpdate": {
+      const id = input?.taskId !== undefined ? ` #${String(input.taskId)}` : "";
+      const verb = ({ in_progress: "Started", completed: "Finished", deleted: "Removed" } as Record<string, string>)[text("status")] ?? "Updated";
+      return `${verb} task${id}`;
+    }
+    case "TodoWrite":
+    case "update_plan": {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const list: any[] = Array.isArray(input?.todos) ? input.todos : Array.isArray(input?.plan) ? input.plan : [];
+      const done = list.filter((t) => t?.status === "completed").length;
+      return list.length ? `Updated the plan (${done}/${list.length} done)` : "Updated the plan";
+    }
+    case "Skill": return text("skill") ? `Used skill ${text("skill")}` : tool;
+    case "ToolSearch": return "Loaded tools";
+    case "AskUserQuestion": {
+      const q = Array.isArray(input?.questions) && typeof input.questions[0]?.question === "string" ? input.questions[0].question : "";
+      return q ? `Asked ${clip(q, 70)}` : "Asked a question";
+    }
+    case "SendMessage": return text("to") ? `Messaged ${clip(text("to"), 40)}` : "Sent a message";
+    case "SendUserFile": {
+      const files = Array.isArray(input?.files) ? input.files.filter((f: unknown) => typeof f === "string").map((f: string) => basename(f)) : [];
+      return files.length ? `Sent ${clip(files.join(", "), 70)}` : "Sent a file";
+    }
+    // Codex's own tools, by the names its rollout gives them.
+    case "spawn_agent": return text("task_name") ? `Delegated ${clip(text("task_name"), 60)}` : "Delegated to an agent";
+    case "send_message": return text("target") ? `Messaged ${clip(text("target"), 40)}` : "Sent a message";
+    case "wait": return "Waited for a script";
+    case "list_agents": return "Listed agents";
+    case "view_image": return text("path") ? `Viewed ${basename(text("path"))}` : "Viewed an image";
+    default: return toolName(tool);
   }
+}
+
+/**
+ * What the agent said a step is for, in its own words, where it said: a command's `description`, an agent's task.
+ * The page shows it in place of the line; the line is still what is counted and searched.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function stepDetail(tool: string, input: any): string | undefined {
+  const d = typeof input?.description === "string" ? input.description.trim() : "";
+  if (!d) return undefined;
+  if (tool === "Bash") return clip(d.split("\n")[0]!, 120);
+  if (tool === "Agent" || tool === "Task") return clip(`Agent: ${d.split("\n")[0]!}`, 120);
+  return undefined;
 }
 
 /** A tool result's text, whether a string or a list of text blocks. */

@@ -3,7 +3,7 @@
 
 import type { Card, CardOption, ConvItem, Live, StepResult } from "../../shared/conversation";
 import type { ConvAdapter, KeyPlan } from "./adapter";
-import { afterHeader, clip, inputText, peerOf, plain, stepSummary, textOf } from "./items";
+import { afterHeader, clip, inputText, peerOf, plain, stepDetail, stepSummary, textOf } from "./items";
 import {
   allDim, arrowsTo, beforeImages, blank, block, cardOption, findRow, findRowBack, fingerprint, footerOf, highlighted, indentOf, isRule, lastFilled, lasting, nextFilled,
   optionRow, paneLines, rowKey, scanOptions, secondsOf, squeezed, UNREADABLE, type PaneLine, type PaneOption, type PaneRead,
@@ -118,7 +118,8 @@ function rowItems(row: any): Out {
         if (b?.type === "text" && typeof b.text === "string" && b.text) out.push({ id, kind: "agent", at, text: b.text });
         else if (b?.type === "tool_use" && typeof b.id === "string") {
           const tool = String(b.name ?? "tool");
-          out.push({ id: b.id, kind: "step", at, tool, summary: stepSummary(tool, b.input), input: inputText(b.input) });
+          const detail = stepDetail(tool, b.input);
+          out.push({ id: b.id, kind: "step", at, tool, summary: stepSummary(tool, b.input), ...(detail ? { detail } : {}), input: inputText(b.input) });
         }
       });
       return out;

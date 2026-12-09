@@ -225,7 +225,7 @@ test("a run's line counts what it did, in the order first done", () => {
     step("s4", "Edited Banner.java"), step("s5", "Wrote Note.md"), step("s6", "Searched TODO"),
     { ...step("s7", "TaskUpdate"), tool: "TaskUpdate" }, { ...step("s8", "TaskUpdate"), tool: "TaskUpdate" }, { ...step("s9", "TaskCreate"), tool: "TaskCreate" },
   ] as Extract<ConvItem, { kind: "step" }>[];
-  expect(runLine(steps)).toBe("2 commands, 1 file read, 2 edits, 1 search, TaskUpdate ×2, TaskCreate");
+  expect(runLine(steps)).toBe("2 commands, 1 file read, 2 edits, 1 search, Task update ×2, Task create");
   expect(runLine(steps.slice(0, 1))).toBe("1 command");
   expect(runLine([steps[1]!, { ...steps[1]!, id: "r2" }])).toBe("2 files read");
   // Steps listed from their result alone have no tool to name.

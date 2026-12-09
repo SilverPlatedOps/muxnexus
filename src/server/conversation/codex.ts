@@ -3,7 +3,8 @@
 
 import type { Card, ConvItem, Live, StepResult } from "../../shared/conversation";
 import type { ConvAdapter, KeyPlan } from "./adapter";
-import { afterHeader, hashId, inputText, peerOf, stepSummary, textOf } from "./items";
+import { afterHeader, clip, hashId, inputText, peerOf, stepSummary, textOf } from "./items";
+import { codexScript, patchFiles } from "../../shared/steps";
 import {
   allDim, arrowsTo, beforeImages, blank, block, cardOption, findRow, findRowBack, fingerprint, highlighted, lastFilled, lasting, nextFilled, optionRow,
   paneLines, rowKey, scanOptions, secondsOf, squeezed, UNREADABLE, type PaneLine, type PaneRead,
@@ -17,33 +18,43 @@ type Out = (ConvItem | StepResult)[];
  */
 const INJECTED = /^\s*(?:<(?:environment_context|user_instructions|turn_aborted|heartbeat|external_codex_apps_[a-z_]+)>|# AGENTS\.md instructions)/;
 
-/** The command inside an `exec` call's JS-ish input: `exec_command({cmd:"…"})`. */
-function execCommand(input: string): string {
-  const m = /\bcmd\s*:\s*("(?:[^"\\]|\\.)*")/.exec(input);
-  if (m) {
-    try { return JSON.parse(m[1]!) as string; } catch { /* fall through */ }
+/** What an `exec` script does, in a line, and the labels it gave its commands (shown in place of the line). */
+function execSummary(input: string): { summary: string; detail?: string } {
+  const { commands, patches } = codexScript(input);
+  const files = [...new Set(patches.flatMap(patchFiles))];
+  const ran = commands.length === 1 ? "a command" : `${commands.length} commands`;
+  if (files.length > 0) {
+    const summary = `Edited ${clip(files.join(", "), 70)}`;
+    return commands.length ? { summary, detail: `${summary} and ran ${ran}` } : { summary };
   }
-  return "";
+  if (commands.length === 0) return { summary: "Ran a script" };
+  const first = commands[0]!;
+  if (commands.length === 1) return first.label ? { summary: stepSummary("Bash", { command: first.cmd }), detail: clip(first.label, 120) } : { summary: stepSummary("Bash", { command: first.cmd }) };
+  const labels = commands.map((c) => c.label).filter((l): l is string => !!l);
+  return { summary: `Ran ${commands.length} commands`, detail: clip(labels.length ? labels.join(" · ") : commands.map((c) => c.cmd.split("\n")[0]!).join(" · "), 120) };
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function call(p: any, at: string): Out {
-  let command = "";
   let input = "";
+  let line: { summary: string; detail?: string };
+  const tool = String(p.name ?? "tool");
   if (p.type === "custom_tool_call") {
     input = typeof p.input === "string" ? p.input : inputText(p.input);
-    command = execCommand(input);
+    if (tool === "apply_patch") {
+      const files = patchFiles(input);
+      line = { summary: files.length ? `Edited ${clip(files.join(", "), 70)}` : "Edited files" };
+    } else line = execSummary(input);
   } else {
     input = typeof p.arguments === "string" ? p.arguments : inputText(p.arguments);
-    try {
-      const a = JSON.parse(input);
-      command = Array.isArray(a?.command) ? a.command.join(" ") : String(a?.cmd ?? a?.command ?? "");
-    } catch { /* not JSON: no command */ }
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    let a: any = null;
+    try { a = JSON.parse(input); } catch { /* not JSON: no command */ }
+    const command = Array.isArray(a?.command) ? a.command.join(" ") : String(a?.cmd ?? a?.command ?? "");
+    line = { summary: command ? stepSummary("Bash", { command }) : stepSummary(tool, a) };
   }
-  const tool = String(p.name ?? "tool");
   const id = String(p.call_id ?? hashId(at + p.type + tool + input));
-  const summary = command ? stepSummary("Bash", { command }) : stepSummary(tool, undefined);
-  return [{ id, kind: "step", at, tool, summary, input }];
+  return [{ id, kind: "step", at, tool, ...line, input }];
 }
 
 /**

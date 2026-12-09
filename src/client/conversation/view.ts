@@ -18,9 +18,10 @@ import { createScreen, createWaitingCard } from "./card";
 import { createChanges } from "./changes";
 import { isImagePath, keepAttachments, keptAttachments, linkedPath, MAX_ATTACHMENTS, sentFiles, thumbnails, uploadFile, type Attachment } from "./attach";
 import { SAFE_LINK } from "../live-markdown";
+import { editOf, type Edit } from "../../shared/steps";
 import {
   clipAround, composedAs, type Composed, CONV_ERROR, foldSteps, hitShown, linkRows, mergeItems, pageFor, readForShown, runLine, sendAs, type Step, stepLine, stuckToBottom, writtenElsewhere,
-  expireOutgoing, liveLine, type Outgoing, outgoingTag, outgoingText, unsettled, unsettledOnLoad,
+  expireOutgoing, liveLine, type Outgoing, outgoingTag, outgoingText, shownInput, unsettled, unsettledOnLoad,
 } from "./model";
 
 /**
@@ -606,10 +607,26 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
     return pre;
   }
 
+  /** An edit as its lines out and in, scrolling sideways together as the Changes sheet's diffs do. */
+  function editEl(edit: Edit): HTMLElement {
+    const lines = el("div", "conv-diff-lines conv-step-diff");
+    const inner = el("div", "conv-diff-inner");
+    for (const r of edit.rows) {
+      const row = el("div", `conv-diff-row ${r.kind}`);
+      row.append(el("span", "conv-diff-sign", r.kind === "add" ? "+" : r.kind === "del" ? "−" : ""), el("span", "conv-diff-text", r.text));
+      inner.append(row);
+    }
+    lines.append(inner);
+    return lines;
+  }
+
   function stepBody(it: Step, find?: string): HTMLElement {
     const box = el("div", "conv-step-body");
+    // An edit reads as the lines it changed; opened from a search hit, as its input, where the match is marked.
+    const edit = find ? null : editOf(it.tool, it.input);
+    if (edit) box.append(el("div", "conv-step-label", "Change"), editEl(edit));
     // A step listed from its result alone (its call too far back to read) has no input to show.
-    if (it.input) box.append(el("div", "conv-step-label", "Input"), stepPre(it.input, find));
+    else if (it.input) box.append(el("div", "conv-step-label", "Input"), stepPre(shownInput(it), find));
     if (it.result) {
       box.append(el("div", "conv-step-label", it.result.ok ? "Output" : "Output · failed"));
       box.append(it.result.output ? stepPre(it.result.output, find) : el("pre", "conv-pre", "(no output)"));
@@ -621,6 +638,14 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
     const d = el("details", `conv-item conv-step ${it.result ? (it.result.ok ? "ok" : "failed") : "pending"}`);
     const line = el("summary", "conv-step-line");
     line.append(el("span", "conv-step-mark", it.result ? (it.result.ok ? "✓" : "✗") : "·"), el("span", "conv-step-text", stepLine(it)));
+    // An edit's size in lines, as the Changes sheet counts a file's.
+    const edit = editOf(it.tool, it.input);
+    if (edit) {
+      const delta = el("span", "conv-change-counts conv-step-delta");
+      if (edit.added) delta.append(el("span", "conv-change-add", `+${edit.added}`));
+      if (edit.removed) delta.append(el("span", "conv-change-del", `−${edit.removed}`));
+      line.append(delta);
+    }
     const time = it.result ? took(it.at, it.result.at) : "";
     if (time) line.append(el("span", "conv-step-time", time));
     d.append(line);

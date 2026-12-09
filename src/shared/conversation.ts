@@ -10,7 +10,8 @@ export type ConvItem =
   | { id: string; kind: "you"; at: string; text: string; queued?: boolean }
   | { id: string; kind: "peer"; at: string; text: string; from: string }
   | { id: string; kind: "agent"; at: string; text: string }
-  | { id: string; kind: "step"; at: string; tool: string; summary: string; input: string; result?: { ok: boolean; output: string; at: string } }
+  /** `detail`: what the agent said the step is for, in its own words (a command's description), shown in place of `summary`. */
+  | { id: string; kind: "step"; at: string; tool: string; summary: string; detail?: string; input: string; result?: { ok: boolean; output: string; at: string } }
   | { id: string; kind: "notice"; at: string; text: string }
   /** Images the user sent, by the paths the agent read them from: shown under their message. */
   | { id: string; kind: "images"; at: string; paths: string[] };

@@ -136,7 +136,7 @@ test("stepSummary names what a tool did in a line", () => {
   expect(stepSummary("Read", { file_path: "/a/b/c.ts" })).toBe("Read c.ts");
   expect(stepSummary("Grep", { pattern: "foo" })).toBe("Searched foo");
   expect(stepSummary("Glob", { pattern: "*.ts" })).toBe("Searched *.ts");
-  expect(stepSummary("WebFetch", {})).toBe("WebFetch");
+  expect(stepSummary("WebFetch", {})).toBe("Fetched a page");
 });
 
 test("images the user sent show by the paths Claude read them from; the row naming them is no message of theirs", () => {
