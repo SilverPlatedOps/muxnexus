@@ -64,3 +64,12 @@ test("what a note says", () => {
   expect(waitingOn([{ id: "u", kind: "you", at: "", text: "go" }])).toBeNull();
   expect(lastReply([{ id: "a", kind: "agent", at: "", text: "Done." }, { id: "s", kind: "step", at: "", tool: "Bash", summary: "Ran x", input: "", result: { ok: true, output: "", at: "" } }])).toBe("Done.");
 });
+
+test("after a reset, the next look only learns the states again", async () => {
+  const h = harness();
+  h.set([session("solo", [{ id: "@1", state: "running" }])]);
+  await h.check();
+  h.check.reset();
+  h.set([session("solo", [{ id: "@1", state: "input" }])]);
+  expect(await h.check()).toEqual([]);
+});

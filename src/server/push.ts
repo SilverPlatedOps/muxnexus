@@ -131,11 +131,18 @@ export async function vapidHeader(endpoint: string, vapid: Vapid, contact: strin
   return `vapid t=${head}.${claims}.${b64url(sig)}, k=${vapid.publicKey}`;
 }
 
-/** Whether `s` is a subscription as a browser's PushManager hands one out. */
+/**
+ * The push services browsers subscribe with: Chrome's, Apple's, Firefox's and Edge's. A subscription for any other
+ * host is refused, or anyone who can open a socket here could make this server POST wherever they like.
+ */
+const PUSH_HOSTS = [/^fcm\.googleapis\.com$/, /^(?:[a-z0-9-]+\.)*push\.apple\.com$/, /^(?:[a-z0-9-]+\.)*push\.services\.mozilla\.com$/, /^(?:[a-z0-9-]+\.)*notify\.windows\.com$/];
+
+/** Whether `s` is a subscription as a browser's PushManager hands one out, for a known push service. */
 export function isSubscription(s: unknown): s is PushSubscription {
   const x = s as PushSubscription;
   try {
-    return !!x && typeof x.endpoint === "string" && new URL(x.endpoint).protocol === "https:" && typeof x.keys?.p256dh === "string" && typeof x.keys.auth === "string"
+    const url = typeof x?.endpoint === "string" ? new URL(x.endpoint) : null;
+    return !!url && url.protocol === "https:" && url.port === "" && PUSH_HOSTS.some((h) => h.test(url.hostname)) && typeof x.keys?.p256dh === "string" && typeof x.keys.auth === "string"
       && fromB64url(x.keys.p256dh).length === 65 && fromB64url(x.keys.auth).length >= 16;
   } catch {
     return false;

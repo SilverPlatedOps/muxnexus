@@ -47,3 +47,13 @@ test("signs for the push service's origin, keeps its key and devices private, an
   await pusher.send({ title: "t", body: "b", tag: "@33", url: "/" });
   expect(pusher.count()).toBe(0);
 });
+
+test("a subscription is taken only for a browser's push service, never any https address", () => {
+  const keys = { p256dh: b64url(new Uint8Array(65).fill(4)), auth: b64url(new Uint8Array(16)) };
+  for (const endpoint of ["https://fcm.googleapis.com/fcm/send/x", "https://web.push.apple.com/QG", "https://updates.push.services.mozilla.com/wpush/v2/x", "https://wns2-par02p.notify.windows.com/w/?token=x"]) {
+    expect(isSubscription({ endpoint, keys })).toBe(true);
+  }
+  for (const endpoint of ["https://10.0.0.5:8443/admin", "https://localhost/x", "https://fcm.googleapis.com.evil.example/x", "https://evilpush.apple.com.example/x", "https://fcm.googleapis.com:8443/x"]) {
+    expect(isSubscription({ endpoint, keys })).toBe(false);
+  }
+});

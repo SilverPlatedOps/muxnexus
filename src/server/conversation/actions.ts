@@ -323,13 +323,6 @@ export function stoppedSince(windowId: string, info: WindowAgentInfo): boolean {
 }
 
 /**
- * Interrupts the agent (Escape) while it works and no dialog is up, if the
- * tab still holds `conversation`. The pane can't always tell (Claude
- * streaming text under a draft shows nothing), so a `running` stamp counts
- * too, unless a Stop already ended that turn (`afterStop`). Nothing to stop,
- * or a stop just sent, is ok.
- */
-/**
  * Claude's permission mode as its prompt's footer names it (`⏵⏵ auto mode on`, `⏸ plan mode on`): `auto mode`,
  * `accept edits`, `plan mode`, `bypass permissions`; "default" when the footer names none.
  */
@@ -353,6 +346,13 @@ export async function cycleMode(
   return r.ok ? { ok: true } : r;
 }
 
+/**
+ * Interrupts the agent (Escape) while it works and no dialog is up, if the
+ * tab still holds `conversation`. The pane can't always tell (Claude
+ * streaming text under a draft shows nothing), so a `running` stamp counts
+ * too, unless a Stop already ended that turn (`afterStop`). Nothing to stop,
+ * or a stop just sent, is ok.
+ */
 export async function stop(
   tmux: Pick<Tmux, "agentOfWindow" | "snapshot" | "pasteInto" | "sendKeys">, windowId: string, conversation: string | null,
 ): Promise<{ ok: true } | Refusal> {

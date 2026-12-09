@@ -172,12 +172,16 @@ interface ConnData {
   sentChat: string | null;
   /** Its user is at it now (the page in front, touched lately): no notification goes out while one is. */
   active: boolean;
+  /** When it last said so: a phone locked without a word (iOS keeps the socket looking open) stops counting soon after. */
+  activeAt: number;
 }
 
 type Socket = ServerWebSocket<ConnData>;
 
 /** How often the agents' states are read for notifications, with a device subscribed. */
 const PUSH_WATCH_MS = 3000;
+/** A page says it is in use every 15 s while it is: one silent for longer than this is taken as away. */
+const PRESENCE_MS = 45_000;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -655,12 +659,17 @@ export function createServer(opts: ServerOptions): RunningServer {
       const done = new Set(page.items.filter((i) => i.kind === "step-result").map((i) => i.id));
       return page.items.flatMap((i): ConvItem[] => (i.kind === "step-result" ? [] : i.kind === "step" && done.has(i.id) ? [{ ...i, result: { ok: true, output: "", at: i.at } }] : [i]));
     },
-    present: () => [...clients].some((ws) => ws.data.active && ws.readyState === WebSocket.OPEN),
+    present: () => [...clients].some((ws) => ws.data.active && Date.now() - ws.data.activeAt < PRESENCE_MS && ws.readyState === WebSocket.OPEN),
     send: (m) => opts.push!.send(m),
   }) : null;
   let watching = false;
+  let subscribed = 0;
   const pushTimer = watch ? setInterval(() => {
-    if (watching || opts.push!.count() === 0) return;
+    // Not watched with nobody subscribed: what changed meanwhile is no news to the first device that subscribes.
+    const now = opts.push!.count();
+    if (now > 0 && subscribed === 0) watch.reset();
+    subscribed = now;
+    if (watching || now === 0) return;
     watching = true;
     void watch().catch(() => {}).finally(() => { watching = false; });
   }, PUSH_WATCH_MS) : undefined;
@@ -870,6 +879,7 @@ export function createServer(opts: ServerOptions): RunningServer {
           return send(ws, { t: "pong" });
         case "presence":
           ws.data.active = m.active === true;
+          ws.data.activeAt = Date.now();
           return;
         case "push-key":
           return send(ws, { t: "push-key", key: opts.push?.publicKey ?? null, ...(opts.push && typeof m.endpoint === "string" ? { on: opts.push.has(m.endpoint) } : {}) });
@@ -1533,7 +1543,7 @@ export function createServer(opts: ServerOptions): RunningServer {
           console.warn(`refused a WebSocket for Host "${host}"; pass --allow-host ${hostOnly(host ?? "")} to allow it`);
           return new Response("Forbidden: unrecognised Host", { status: 403 });
         }
-        const ok = srv.upgrade(req, { data: { local: isThisMachine(srv.requestIP(req)?.address), pty: null, session: null, sessionId: null, sentState: null, cols: 80, rows: 24, attachSeq: 0, view: null, scrolled: false, typing: null, system: false, list: false, memory: false, docker: false, chats: false, chatOpen: null, sentChats: null, sentChat: null, active: false } });
+        const ok = srv.upgrade(req, { data: { local: isThisMachine(srv.requestIP(req)?.address), pty: null, session: null, sessionId: null, sentState: null, cols: 80, rows: 24, attachSeq: 0, view: null, scrolled: false, typing: null, system: false, list: false, memory: false, docker: false, chats: false, chatOpen: null, sentChats: null, sentChat: null, active: false, activeAt: 0 } });
         return ok ? undefined : new Response("WebSocket upgrade failed", { status: 400 });
       }
       return new Response("Not found", { status: 404 });

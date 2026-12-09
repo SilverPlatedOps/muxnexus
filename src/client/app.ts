@@ -739,9 +739,10 @@ function toggleNotifications() {
 const PRESENT_MS = 120_000;
 let touchedAt = Date.now();
 let presenceSent: boolean | null = null;
-function presence() {
+/** Said when it changes, and again on each tick while in use: the server stops counting a page that goes quiet. */
+function presence(tick = false) {
   const active = document.visibilityState === "visible" && Date.now() - touchedAt < PRESENT_MS;
-  if (active !== presenceSent && conn.send({ t: "presence", active })) presenceSent = active;
+  if ((active !== presenceSent || (tick && active)) && conn.send({ t: "presence", active })) presenceSent = active;
 }
 for (const type of ["pointerdown", "keydown", "wheel", "touchstart"]) {
   document.addEventListener(type, () => {
@@ -749,8 +750,8 @@ for (const type of ["pointerdown", "keydown", "wheel", "touchstart"]) {
     if (presenceSent !== true) presence();
   }, { capture: true, passive: true });
 }
-document.addEventListener("visibilitychange", presence);
-setInterval(presence, 15_000);
+document.addEventListener("visibilitychange", () => presence());
+setInterval(() => presence(true), 15_000);
 // A tapped notification for a page already open, where the worker couldn't steer it.
 navigator.serviceWorker?.addEventListener("message", (e) => {
   const open = (e.data as { open?: unknown } | null)?.open;

@@ -91,7 +91,7 @@ export function createAgentWatch(deps: WatchDeps) {
   const url = (s: SessionInfo, w: WindowInfo) => `/?open=${encodeURIComponent(s.name)}&tab=${encodeURIComponent(w.id)}`;
 
   /** One look: the notes its changes call for, sent unless someone is at a screen. Returns what it sent. */
-  return async function check(): Promise<PushMessage[]> {
+  async function check(): Promise<PushMessage[]> {
     const now = deps.now?.() ?? Date.now();
     const sessions = await deps.sessions();
     const due: { s: SessionInfo; w: WindowInfo; what: "input" | "done" }[] = [];
@@ -129,5 +129,12 @@ export function createAgentWatch(deps: WatchDeps) {
     }));
     for (const n of notes) await deps.send(n);
     return notes;
+  }
+  /** Forget what was seen: the next look only learns the states again, as the first did. */
+  check.reset = () => {
+    seen.clear();
+    runningSince.clear();
+    primed = false;
   };
+  return check;
 }

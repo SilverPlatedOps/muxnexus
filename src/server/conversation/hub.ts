@@ -53,6 +53,8 @@ interface Sub {
   busy: boolean;
   /** The last `conv-status` sent, as JSON; null before any. */
   status: string | null;
+  /** When it was last read: the mode, on the screen alone, is read again now and then with no news. */
+  statusAt: number;
 }
 
 /** A row's timer, which the agent redraws each second: `Running the tests · 15s`, `$ make (15s · 15 lines)`. */
@@ -60,6 +62,8 @@ const ROW_TIMER = /(?: · (?:\d+[hms] ?)+|\s*\((?:\d+[hms] ?)+(?: · [^)]*)?\))$
 /** The rows with their timers taken off: what they say, however long it has run. */
 const steadyRows = (rows: string[]): string => rows.map((r) => r.replace(ROW_TIMER, "")).join("\n");
 
+/** How often where a conversation stands is read with nothing new in its transcript. */
+const STATUS_AGAIN_MS = 5000;
 /** A second answer to the same dialog this soon is a double tap: it would answer whatever came next. */
 const ANSWER_AGAIN_MS = 2000;
 const OPEN = 1;
@@ -119,6 +123,7 @@ export function createConversationHub({ tmux: given, pollMs = 1000 }: { tmux: Hu
   /** Where the conversation stands (model, context, plan), sent when it changed. */
   async function status(ws: HubSocket, sub: Sub) {
     if (!sub.kind || !sub.path) return;
+    sub.statusAt = Date.now();
     const read = await readStatus(sub.kind, sub.path).catch(() => null);
     // Claude's permission mode is on its screen alone: read with the transcript, so it is as fresh as the rest.
     const ansi = read && sub.kind === "claude" && sub.pane ? await tmux.capturePane(sub.pane).catch(() => null) : null;
@@ -152,7 +157,7 @@ export function createConversationHub({ tmux: given, pollMs = 1000 }: { tmux: Hu
     // The last page, never a read from 0 forward: a file can be tens of megabytes.
     const page = kind && path ? await readPage(kind, path, {}).catch(() => null) : null;
     if (!current(ws, sub) || (retry && !page)) return;
-    Object.assign(sub, { kind, conversation: info ? conversationOf(info) : null, pane: info?.paneId ?? null, path, end: page?.end ?? null, card: null, live: null, told: null, status: null });
+    Object.assign(sub, { kind, conversation: info ? conversationOf(info) : null, pane: info?.paneId ?? null, path, end: page?.end ?? null, card: null, live: null, told: null, status: null, statusAt: 0 });
     send(ws, {
       t: "conv", windowId: sub.windowId, agent: sub.kind, conversation: sub.conversation, ...(info?.fresh ? { fresh: true } : {}),
       items: page?.items ?? [], start: page?.start ?? 0, end: page?.end ?? 0,
@@ -275,7 +280,8 @@ export function createConversationHub({ tmux: given, pollMs = 1000 }: { tmux: Hu
       let news = true;
       if (sameTab(sub, info)) news = await appended(ws, sub, info);
       else await load(ws, sub, info);
-      if (news && current(ws, sub)) await status(ws, sub);
+      // A Shift+Tab at the desk changes the mode with no row written: looked at again every few seconds.
+      if ((news || Date.now() - sub.statusAt > STATUS_AGAIN_MS) && current(ws, sub)) await status(ws, sub);
       if (current(ws, sub)) await card(ws, sub, info, news);
     } catch {
       // A file or pane that vanished mid-read: the next tick reads again.
@@ -328,7 +334,7 @@ export function createConversationHub({ tmux: given, pollMs = 1000 }: { tmux: Hu
   return {
     /** Shows `windowId`'s conversation on `ws`, in place of any other, then keeps it current. */
     async open(ws: HubSocket, windowId: string) {
-      const sub: Sub = { windowId, kind: null, conversation: null, pane: null, path: null, end: null, card: null, live: null, told: null, busy: true, status: null };
+      const sub: Sub = { windowId, kind: null, conversation: null, pane: null, path: null, end: null, card: null, live: null, told: null, busy: true, status: null, statusAt: 0 };
       subs.set(ws, sub);
       sync();
       try {
@@ -418,7 +424,6 @@ export function createConversationHub({ tmux: given, pollMs = 1000 }: { tmux: Hu
       }
     },
 
-    /** Stop: always answered for `req`, so a refusal can be shown. */
     /** Shift+Tab for the tab's Claude, then where it stands with the mode it moved to. */
     async cycleMode(ws: HubSocket, req: string, windowId: string, conversation: string | null) {
       try {
@@ -435,6 +440,7 @@ export function createConversationHub({ tmux: given, pollMs = 1000 }: { tmux: Hu
       }
     },
 
+    /** Stop: always answered for `req`, so a refusal can be shown. */
     async interrupt(ws: HubSocket, req: string, windowId: string, conversation: string | null) {
       try {
         const r = await inLane(windowId, () => stop(tmux, windowId, conversation));

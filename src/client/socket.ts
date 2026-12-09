@@ -45,6 +45,8 @@ export class Connection {
   private deadTimer: ReturnType<typeof setTimeout> | undefined;
   /** When the server was last heard from, by anything it sent. */
   private heard = 0;
+  /** This socket's server answers pings: an older one never does, and its quiet socket is not taken as dead. */
+  private answers = false;
 
   constructor(
     private readonly url: string,
@@ -62,6 +64,9 @@ export class Connection {
     ws.onopen = () => {
       this.attempt = 0;
       this.heard = Date.now();
+      this.answers = false;
+      // Asked at once, to learn whether this server answers.
+      this.send({ t: "ping" });
       this.pingTimer = setInterval(() => this.probe(this.options?.pongWaitMs ?? PONG_WAIT_MS), this.options?.pingMs ?? PING_MS);
       this.h.onOpen();
     };
@@ -69,7 +74,8 @@ export class Connection {
       this.heard = Date.now();
       if (typeof e.data === "string") {
         const m = parseServerMessage(e.data);
-        if (m && m.t !== "pong") this.h.onMessage(m);
+        if (m?.t === "pong") this.answers = true;
+        else if (m) this.h.onMessage(m);
       } else {
         this.h.onOutput(new Uint8Array(e.data as ArrayBuffer));
       }
@@ -98,6 +104,7 @@ export class Connection {
     if (!ws || ws.readyState !== WebSocket.OPEN || this.deadTimer !== undefined) return;
     const asked = Date.now();
     this.send({ t: "ping" });
+    if (!this.answers) return;
     this.deadTimer = setTimeout(() => {
       this.deadTimer = undefined;
       if (this.ws !== ws || this.heard >= asked) return;

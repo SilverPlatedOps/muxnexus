@@ -112,8 +112,12 @@ describe("Connection liveness", () => {
   });
 
   test("a socket whose pings go unanswered is dropped and opened again", async () => {
-    // A server that takes the socket and then says nothing, as one iOS left open after sleep looks.
-    const mute = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req, s) => (s.upgrade(req) ? undefined : new Response("no", { status: 400 })), websocket: { message() {} } });
+    // A server that answers the first ping, so it is one that answers, then says nothing: as a socket iOS left open after sleep looks.
+    const mute = Bun.serve<{ n: number }>({
+      hostname: "127.0.0.1", port: 0,
+      fetch: (req, s) => (s.upgrade(req, { data: { n: 0 } }) ? undefined : new Response("no", { status: 400 })),
+      websocket: { message(ws) { if (ws.data.n++ === 0) ws.send('{"t":"pong"}'); } },
+    });
     let opened = 0;
     let closed = 0;
     const conn = new Connection(`ws://127.0.0.1:${mute.port}/`, {
@@ -130,6 +134,20 @@ describe("Connection liveness", () => {
     } finally {
       conn.close();
       mute.stop(true);
+    }
+  });
+
+  test("a server that never answers pings (an older one) keeps its quiet socket", async () => {
+    const old = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req, s) => (s.upgrade(req) ? undefined : new Response("no", { status: 400 })), websocket: { message() {} } });
+    let closed = 0;
+    const conn = new Connection(`ws://127.0.0.1:${old.port}/`, { onOpen: () => {}, onClose: () => { closed++; }, onMessage: () => {}, onOutput: () => {} }, { pingMs: 100, pongWaitMs: 80 });
+    try {
+      conn.connect();
+      await Bun.sleep(600);
+      expect(closed).toBe(0);
+    } finally {
+      conn.close();
+      old.stop(true);
     }
   });
 

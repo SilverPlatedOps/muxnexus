@@ -192,7 +192,8 @@ describe("the conversation hub", () => {
       try {
         await hub.open(ws, "@1");
         expect({ fixture, ...ws.last("conv-card") }).toEqual({ fixture, t: "conv-card", windowId: "@1", conversation: expect.any(String), card: null, screen: false, working: false });
-        expect(state.captures).toBe(0);
+        // No look for a card: the one look is Claude's status line reading its permission mode.
+        expect(state.captures).toBe((agent as unknown as { kind: string }).kind === "claude" ? 1 : 0);
       } finally {
         hub.stop();
       }

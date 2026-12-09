@@ -139,7 +139,9 @@ export function createStatusReader() {
       await fh.close();
     }
     if (from > 0) {
-      for (const [k, v] of Object.entries(had!.status)) if (!(k in s)) (s as Record<string, unknown>)[k] = v;
+      // A newer request's model comes with its own effort (and, for Claude, context): an older one's is not kept for it.
+      const own = s.model === undefined ? [] : kind === "claude" ? ["effort", "context"] : ["effort"];
+      for (const [k, v] of Object.entries(had!.status)) if (!(k in s) && !own.includes(k)) (s as Record<string, unknown>)[k] = v;
     }
     // Claude's tasks are read whole each time: a few small files.
     const tasks = kind === "claude" ? await claudeTasks(path) : null;

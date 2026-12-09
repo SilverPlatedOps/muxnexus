@@ -16,8 +16,8 @@ self.addEventListener("push", (e) => {
   }
   e.waitUntil(self.registration.showNotification(m.title || "muxnexus", {
     body: m.body || "",
-    // One per tab: a newer note for it replaces the one still showing.
-    tag: m.tag || undefined,
+    // One per tab: a newer note for it replaces the one still showing (and buzzes again, which needs a tag).
+    tag: m.tag || "muxnexus",
     renotify: true,
     icon: "/icon-180.png",
     badge: "/icon-180.png",
