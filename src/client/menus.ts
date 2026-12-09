@@ -20,7 +20,9 @@ export type MenuAction =
   // The conversation view's menu (conversation/view.ts).
   | "screen" | "links" | "search" | "changes"
   // The title bar's switch between the conversation and the terminal (app.ts), and this device's notifications.
-  | "switch-view" | "notify";
+  | "switch-view" | "notify"
+  // A message's own actions in the conversation view (long-press, or right-click at a desk).
+  | "msg-copy" | "msg-reply" | "msg-select" | "msg-share" | "msg-copy-link" | "msg-copy-output";
 
 export interface MenuItem {
   action: MenuAction;

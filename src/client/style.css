@@ -2545,6 +2545,16 @@ select.na-input:disabled { color: var(--dim); }
 .conv-peer { align-self: flex-start; max-width: 85%; }
 .conv-peer .conv-bubble { background: none; border: 1px dashed var(--edge); }
 .conv-agent .conv-bubble { white-space: normal; }
+/* A message's time in its bubble's corner, and a line naming the day where the day changes, as a messenger's. */
+.conv-bubble:has(> .conv-time) { display: flow-root; }
+.conv-time { float: right; margin: 6px 0 -3px 12px; color: var(--dim); font: 10.5px/1.4 var(--mono); user-select: none; -webkit-user-select: none; }
+.conv-day { align-self: center; margin: 6px 0; padding: 2px 10px; border-radius: 10px; background: var(--panel); color: var(--muted); font-size: 11px; }
+/* A message's words opened to select any part of them. */
+.conv-select { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.55 var(--mono); user-select: text; -webkit-user-select: text; }
+/* Held down on a phone, a message opens its own menu (Copy, Reply, Select text…), not the system's selection. */
+@media (pointer: coarse) {
+  .conv-bubble, .conv-step-line { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+}
 .conv-notice { align-self: center; padding: 2px 10px; color: var(--muted); font-size: 11px; text-align: center; }
 /* A reply's prose reads in a proportional face, as in group chat; its code stays monospace (its own rules name the
    font), and so do the user's words, which may be pasted code. Larger on a phone, read at arm's length. */

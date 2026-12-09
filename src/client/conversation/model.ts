@@ -521,3 +521,33 @@ export function planLine(plan: readonly PlanItem[]): { done: number; total: numb
   return { done, total: plan.length, now: now?.text ?? null };
 }
 
+// ---- times, as a messenger shows them ----
+
+/** `14:05`, on the viewer's clock; "" for a time that can't be read. */
+export function clockTime(at: string): string {
+  const d = new Date(at);
+  if (!at || Number.isNaN(d.getTime())) return "";
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+/** The viewer's calendar day of `at` (`2026-12-09`); "" for a time that can't be read. */
+export function dayKey(at: string): string {
+  const d = new Date(at);
+  if (!at || Number.isNaN(d.getTime())) return "";
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** A day line's words: `Today`, `Yesterday`, `Mon 7 Dec`, with the year when it isn't this one. */
+export function dayLabel(key: string, now: Date): string {
+  const [y, m, d] = key.split("-").map(Number) as [number, number, number];
+  const day = new Date(y, m - 1, d);
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const ago = Math.round((today.getTime() - day.getTime()) / 86_400_000);
+  if (ago === 0) return "Today";
+  if (ago === 1) return "Yesterday";
+  return `${WEEKDAYS[day.getDay()]} ${d} ${MONTH_NAMES[m - 1]}${y === now.getFullYear() ? "" : ` ${y}`}`;
+}
+

@@ -23,7 +23,7 @@ import { formatReset, kindLabel, trafficLight } from "../usage";
 import {
   clipAround, composedAs, type Composed, CONV_ERROR, foldSteps, hitShown, linkRows, mergeItems, pageFor, readForShown, runLine, sendAs, type Step, stepLine, stuckToBottom, writtenElsewhere,
   expireOutgoing, liveLine, type Outgoing, outgoingTag, outgoingText, shownInput, unsettled, unsettledOnLoad,
-  fullestLimit, limitName, modelName, planLine, statusLine,
+  fullestLimit, limitName, modelName, planLine, statusLine, clockTime, dayKey, dayLabel,
 } from "./model";
 
 /**
@@ -308,7 +308,9 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
   const sheetBody = el("div", "conv-sheet-body");
   const changes = createChanges({ send: (m) => deps.send(m), windowId: () => windowId });
   const statusPane = el("div", "conv-sheet-pane conv-status");
-  sheetBody.append(linksPane, searchPane, changes.pane, statusPane);
+  /** One message's words, selectable. */
+  const textPane = el("div", "conv-sheet-pane");
+  sheetBody.append(linksPane, searchPane, changes.pane, statusPane, textPane);
   sheet.append(sheetBar, sheetBody);
   const main = el("div", "conv-main");
   main.append(body, newBtn, backBtn, screenView.el, sheet);
@@ -427,6 +429,7 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
     searchPane.hidden = pane !== searchPane;
     changes.pane.hidden = pane !== changes.pane;
     statusPane.hidden = pane !== statusPane;
+    textPane.hidden = pane !== textPane;
     sheet.hidden = false;
   }
 
@@ -757,22 +760,35 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
     return d;
   }
 
+  /** The time a message was written, small in its bubble's corner, as a messenger shows it. */
+  function stamp(bubble: HTMLElement, at: string) {
+    const t = clockTime(at);
+    if (t) bubble.append(el("span", "conv-time", t));
+  }
+
   function itemEl(it: ConvItem): HTMLElement {
     let e: HTMLElement;
     switch (it.kind) {
-      case "you":
+      case "you": {
         e = el("div", "conv-item conv-you");
         if (it.queued) e.append(el("div", "conv-meta", "queued"));
-        e.append(el("div", "conv-bubble", it.text));
+        const b = el("div", "conv-bubble", it.text);
+        stamp(b, it.at);
+        e.append(b);
         break;
-      case "peer":
+      }
+      case "peer": {
         e = el("div", "conv-item conv-peer");
-        e.append(el("div", "conv-meta", `from @${it.from}`), el("div", "conv-bubble", it.text));
+        const b = el("div", "conv-bubble", it.text);
+        stamp(b, it.at);
+        e.append(el("div", "conv-meta", `from @${it.from}`), b);
         break;
+      }
       case "agent": {
         e = el("div", "conv-item conv-agent");
         const b = el("div", "conv-bubble");
         b.append(renderMarkdown(it.text, windowId ?? undefined));
+        stamp(b, it.at);
         // The images the reply links to, shown under it: a path on the agent's machine, read through this server.
         const linked = [...b.querySelectorAll<HTMLAnchorElement>("a[href]")].map((a) => linkedPath(a.getAttribute("href") ?? "") ?? "");
         const thumbs = thumbnails(linked.filter(isImagePath), windowId);
@@ -845,7 +861,21 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
   function layout() {
     const next = new Map<string, Run>();
     const taken = new Set<Run>();
-    const top = foldSteps(items, (s) => sentFiles(s).length > 0).map((x) => {
+    const folded = foldSteps(items, (s) => sentFiles(s).length > 0);
+    // A line naming the day wherever the day changes, as a messenger's list has.
+    const days: (HTMLElement | null)[] = [];
+    let lastDay = "";
+    for (const x of folded) {
+      const day = dayKey(Array.isArray(x) ? x[0]!.at : x.at);
+      if (!day || day === lastDay) days.push(null);
+      else {
+        lastDay = day;
+        let sep = daySeps.get(day);
+        if (!sep) daySeps.set(day, (sep = el("div", "conv-day", dayLabel(day, new Date()))));
+        days.push(sep);
+      }
+    }
+    const top = folded.map((x) => {
       if (!Array.isArray(x)) return drawn.get(x.id)!.el;
       let r = x.map((s) => runOf.get(s.id)).find((y) => y && !taken.has(y));
       if (!r) {
@@ -859,9 +889,11 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
       for (const s of x) next.set(s.id, r);
       return r.el;
     });
-    place(list, top);
+    place(list, top.flatMap((e, i) => (days[i] ? [days[i]!, e] : [e])));
     runOf = next;
   }
+  /** The day lines drawn, by day: kept, so a list laid out again moves none it needn't. */
+  const daySeps = new Map<string, HTMLElement>();
 
   /** Shows `next`, new items going at the end or the top; returns how many were new. */
   function paintItems(next: ConvItem[], where: "append" | "prepend" | "all"): number {
@@ -973,6 +1005,121 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
     toEnd();
     newBtn.hidden = true;
   };
+
+  // ---- a message's actions: held down on a phone, right-clicked at a desk ----
+  const LONG_PRESS_MS = 450;
+  let press: { timer: ReturnType<typeof setTimeout>; x: number; y: number } | null = null;
+  /** A press just opened the menu: the tap it ends in must not also follow a link or fold a step. */
+  let swallowClick = false;
+  let menuAt = 0;
+  const cancelPress = () => {
+    if (press) clearTimeout(press.timer);
+    press = null;
+  };
+  const actionable = (t: EventTarget | null): Element | null =>
+    t instanceof Element ? t.closest(".conv-bubble, .conv-step-line") : null;
+  body.addEventListener("pointerdown", (e) => {
+    swallowClick = false;
+    cancelPress();
+    if (e.pointerType !== "touch" || !e.isPrimary || !actionable(e.target)) return;
+    const target = e.target as Element;
+    const at = { x: e.clientX, y: e.clientY };
+    press = {
+      x: e.clientX, y: e.clientY,
+      timer: setTimeout(() => {
+        press = null;
+        if (openActions(target, at)) {
+          swallowClick = true;
+          navigator.vibrate?.(10);
+        }
+      }, LONG_PRESS_MS),
+    };
+  });
+  body.addEventListener("pointermove", (e) => {
+    if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 10) cancelPress();
+  });
+  for (const type of ["pointerup", "pointercancel"]) body.addEventListener(type, cancelPress);
+  body.addEventListener("scroll", cancelPress, { passive: true });
+  body.addEventListener("click", (e) => {
+    if (!swallowClick) return;
+    swallowClick = false;
+    e.preventDefault();
+    e.stopPropagation();
+  }, true);
+  body.addEventListener("contextmenu", (e) => {
+    if (!actionable(e.target)) return;
+    // Text selected with the mouse keeps the browser's own menu, with its Copy.
+    if (e instanceof PointerEvent && e.pointerType === "mouse" && window.getSelection()?.toString()) return;
+    e.preventDefault();
+    // A phone that also says contextmenu on a long press: the press's own menu is up already.
+    if (Date.now() - menuAt < 800) return;
+    openActions(e.target as Element, { x: e.clientX, y: e.clientY });
+  });
+
+  /** What was held: a message (its words as written), an outgoing one, or a step. */
+  function heldOf(t: Element): { text: string; title: string; step?: Step } | null {
+    const row = t.closest<HTMLElement>(".conv-item");
+    if (!row) return null;
+    if (row.dataset.req) {
+      const o = outgoingNow().find((x) => x.req === row.dataset.req);
+      return o ? { text: o.text, title: "Your message" } : null;
+    }
+    const it = row.dataset.id ? drawn.get(row.dataset.id)?.item : undefined;
+    if (!it) return null;
+    if (it.kind === "you") return { text: it.text, title: "Your message" };
+    if (it.kind === "peer") return { text: it.text, title: `From @${it.from}` };
+    if (it.kind === "agent") return { text: it.text, title: agent === "codex" ? "Codex" : "Claude" };
+    if (it.kind === "step") return { text: shownInput(it), title: stepLine(it), step: it };
+    return null;
+  }
+
+  /** Opens the menu for what `t` is in; false when it is in nothing that has one. */
+  function openActions(t: Element, at: { x: number; y: number }): boolean {
+    const held = heldOf(t);
+    if (!held) return false;
+    const link = t.closest<HTMLAnchorElement>("a[href]")?.href ?? null;
+    const items: MenuItem[] = [];
+    if (link) items.push({ action: "msg-copy-link", label: "Copy link" });
+    if (held.step) {
+      if (held.text) items.push({ action: "msg-copy", label: "Copy input" });
+      if (held.step.result?.output) items.push({ action: "msg-copy-output", label: "Copy output" });
+    } else {
+      items.push({ action: "msg-copy", label: "Copy" });
+      if (target() && !asked()) items.push({ action: "msg-reply", label: "Reply", hint: "quote it in the box" });
+      items.push({ action: "msg-select", label: "Select text…" });
+      if (typeof navigator.share === "function") items.push({ action: "msg-share", label: "Share…" });
+    }
+    if (items.length === 0) return false;
+    menuAt = Date.now();
+    openMenu(at, { title: held.title.length > 60 ? `${held.title.slice(0, 59)}…` : held.title, sub: "", sections: [items] }, (action) => {
+      if (action === "msg-copy" || action === "msg-copy-link" || action === "msg-copy-output") {
+        const text = action === "msg-copy" ? held.text : action === "msg-copy-link" ? link! : held.step!.result!.output;
+        void copyText(text).then((ok) => deps.toast(ok ? "Copied" : "Couldn't copy"));
+      } else if (action === "msg-reply") quote(held.text);
+      else if (action === "msg-select") showText(held.title, held.text);
+      else if (action === "msg-share") void navigator.share({ text: held.text }).catch(() => {});
+    });
+    return true;
+  }
+
+  /** The message quoted at the top of the box, as a reply: the words after it are the user's. */
+  function quote(text: string) {
+    // A reply's quote says which message, not all of it: its first words, up to three lines.
+    const QUOTE = 200;
+    const words = text.trim();
+    const cut = words.length > QUOTE ? `${words.slice(0, QUOTE).replace(/\s+\S*$/, "")} …` : words;
+    const shown = cut.split("\n").filter((l) => l.trim() !== "").slice(0, 3).map((l) => `> ${l}`.trimEnd());
+    const had = input.value.replace(/^\n+/, "");
+    setTyped(`${shown.join("\n")}\n\n${had}`);
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  }
+
+  /** A message's words in the sheet, to select any part of: a bubble held down opens its menu instead. */
+  function showText(title: string, text: string) {
+    textPane.replaceChildren(el("pre", "conv-select", text));
+    openSheet(title.length > 40 ? `${title.slice(0, 39)}…` : title, textPane);
+  }
   // A Markdown file an agent linked to opens in the reader; anything else in a new tab.
   list.addEventListener("click", (e) => {
     const a = e.target instanceof Element ? e.target.closest("a[href]") : null;
@@ -1002,6 +1149,7 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
     outEl.hidden = outs.length === 0;
     outEl.replaceChildren(...outs.map((o) => {
       const e = el("div", `conv-item conv-you conv-outgoing${o.state === "sending" ? " sending" : ""}`);
+      e.dataset.req = o.req;
       const tag = outgoingTag(o, working);
       if (tag) e.append(el("div", "conv-meta", tag));
       e.append(el("div", "conv-bubble", outgoingText(o)));

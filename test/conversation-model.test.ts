@@ -566,3 +566,17 @@ test("the working line: the running step names itself, else what the agent's own
   expect(liveLine([], { phase: "working", rows: [] }, null, t)).toBe("Working");
   expect(liveLine([], { phase: "working", rows: [] }, { elapsed: 3725, at: t }, t)).toBe("Working · 1h02m");
 });
+
+test("times as a messenger shows them", async () => {
+  const { clockTime, dayKey, dayLabel } = await import("../src/client/conversation/model");
+  const at = new Date(2026, 11, 9, 14, 5).toISOString();
+  expect(clockTime(at)).toBe("14:05");
+  expect(clockTime("")).toBe("");
+  expect(dayKey(at)).toBe("2026-12-09");
+  expect(dayKey("nope")).toBe("");
+  const now = new Date(2026, 11, 9, 23, 59);
+  expect(dayLabel("2026-12-09", now)).toBe("Today");
+  expect(dayLabel("2026-12-08", now)).toBe("Yesterday");
+  expect(dayLabel("2026-12-07", now)).toBe("Mon 7 Dec");
+  expect(dayLabel("2025-12-07", now)).toBe("Sun 7 Dec 2025");
+});
