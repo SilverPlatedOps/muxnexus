@@ -378,7 +378,7 @@ test("a Codex approval's Reason and Environment are part of the prompt: either c
 });
 
 test("a stamp that says waiting proves nothing: an idle pane has no card", () => {
-  for (const name of ["idle-empty", "idle-draft", "idle-multiline-draft", "idle-pasted", "idle-suggestion", "idle-list", "working", "queued"]) {
+  for (const name of ["idle-empty", "idle-titled", "idle-draft", "idle-multiline-draft", "idle-pasted", "idle-suggestion", "idle-list", "working", "queued"]) {
     expect({ name, ...claude(name) }).toMatchObject({ name, dialog: null, unrecognised: false });
   }
   for (const name of ["idle-empty", "idle-draft", "idle-multiline-draft", "working"]) {
@@ -391,6 +391,14 @@ test("only the prompt's own glyph marks Claude's box: `❯` and a no-break space
   expect(adapterFor("claude").readPane(`${rule}\n❯\u00a0hi\n${rule}\n`)).toMatchObject({ unrecognised: false, draft: "text", draftText: "hi" });
   // A submitted prompt or a dialog's selected row has a plain space.
   expect(adapterFor("claude").readPane(`${rule}\n❯ hi\n${rule}\n`)).toMatchObject({ dialog: null, unrecognised: true, draft: "unknown" });
+});
+
+test("a named session's prompt box, its name on the top rule, is still the box", () => {
+  expect(claude("idle-titled")).toEqual({ dialog: null, unrecognised: false, draft: "empty", working: false });
+  const rule = "─".repeat(40);
+  expect(adapterFor("claude").readPane(`${rule} Release notes ─\n❯\u00a0hi\n${rule}\n`)).toMatchObject({ unrecognised: false, draft: "text", draftText: "hi" });
+  // Only the top rule may carry it: words under the box are no box.
+  expect(adapterFor("claude").readPane(`${rule}\n❯\u00a0hi\n${rule} Release notes ─\n`)).toMatchObject({ unrecognised: true });
 });
 
 test("an unknown Codex dialog is never read as the composer", () => {

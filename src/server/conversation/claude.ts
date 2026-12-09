@@ -172,6 +172,9 @@ const BASH_TIP = 'Tip: auto mode handles these prompts for you — choose "switc
 const PERMISSION_ASK = /^Do you want to [^?]+\?$/u;
 
 const rule = (t: string) => isRule(t, "─");
+/** The prompt box's top rule once the session has a name (`/rename`): `───── Campaign Packages ─`. */
+const titledRule = (t: string) => /^─{10,} \S(?:.*\S)? ─{1,3}$/u.test(t.trim());
+const topRule = (t: string) => rule(t) || titledRule(t);
 const dashes = (t: string) => isRule(t, "╌");
 const option = (t: string) => optionRow(t, "❯") !== null;
 
@@ -180,7 +183,7 @@ interface Box { top: number; bottom: number }
 /** The prompt box: the rows strictly between rules `top` and `bottom`. */
 function inputBox(texts: string[]): Box | null {
   const bottom = findRowBack(texts, rule, texts.length);
-  const top = findRowBack(texts, rule, bottom);
+  const top = findRowBack(texts, topRule, bottom);
   if (top < 0 || bottom - top < 2) return null;
   const head = texts[top + 1]!;
   // The box's `❯` is followed by a no-break space (trimmed away when the box is empty); a submitted

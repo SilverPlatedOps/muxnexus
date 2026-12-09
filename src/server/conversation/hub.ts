@@ -55,6 +55,11 @@ interface Sub {
   status: string | null;
   /** When it was last read: the mode, on the screen alone, is read again now and then with no news. */
   statusAt: number;
+  /**
+   * A write was just refused for what the screen showed, under a stamp that says nothing waits: the pane is read on
+   * each look, so a card or Screen shows what is in the way, until it reads as the prompt box again.
+   */
+  doubt: boolean;
 }
 
 /** A row's timer, which the agent redraws each second: `Running the tests · 15s`, `$ make (15s · 15 lines)`. */
@@ -157,7 +162,7 @@ export function createConversationHub({ tmux: given, pollMs = 1000 }: { tmux: Hu
     // The last page, never a read from 0 forward: a file can be tens of megabytes.
     const page = kind && path ? await readPage(kind, path, {}).catch(() => null) : null;
     if (!current(ws, sub) || (retry && !page)) return;
-    Object.assign(sub, { kind, conversation: info ? conversationOf(info) : null, pane: info?.paneId ?? null, path, end: page?.end ?? null, card: null, live: null, told: null, status: null, statusAt: 0 });
+    Object.assign(sub, { kind, conversation: info ? conversationOf(info) : null, pane: info?.paneId ?? null, path, end: page?.end ?? null, card: null, live: null, told: null, status: null, statusAt: 0, doubt: false });
     send(ws, {
       t: "conv", windowId: sub.windowId, agent: sub.kind, conversation: sub.conversation, ...(info?.fresh ? { fresh: true } : {}),
       items: page?.items ?? [], start: page?.start ?? 0, end: page?.end ?? 0,
@@ -194,6 +199,12 @@ export function createConversationHub({ tmux: given, pollMs = 1000 }: { tmux: Hu
    * (`afterStop`: an Esc before any output leaves nothing else to go by);
    * anything a card can't answer shows Screen.
    */
+  /** A write refused for the screen in the way: the next looks read it, so the phone sees what is there. */
+  function doubted(ws: HubSocket, windowId: string, r: { ok: boolean; error?: string }) {
+    const sub = subs.get(ws);
+    if (!r.ok && r.error === "waiting" && sub?.windowId === windowId) sub.doubt = true;
+  }
+
   async function card(ws: HubSocket, sub: Sub, info: WindowAgentInfo | null, news: boolean) {
     let card: Card | null = null;
     let screen = false;
@@ -209,7 +220,7 @@ export function createConversationHub({ tmux: given, pollMs = 1000 }: { tmux: Hu
     }
     // A fresh agent has no stamp to say it waits: its pane is read for whatever it shows (a trust question, an update
     // notice), and nothing drawn yet is an agent still starting, waiting on nothing.
-    if (info && (state === "input" || info.fresh)) {
+    if (info && (state === "input" || info.fresh || (sub.doubt && state !== "running"))) {
       const ansi = shot !== undefined ? shot : await tmux.capturePane(info.paneId).catch(() => null);
       shot = ansi;
       const read = ansi === null ? null : adapterFor(info.kind).readPane(ansi);
@@ -220,6 +231,7 @@ export function createConversationHub({ tmux: given, pollMs = 1000 }: { tmux: Hu
       // One over the prompt box itself, read whole, is stale too (Esc or a plain No ends a turn with no hook): no Screen,
       // the text box, which the server still refuses if a dialog comes up.
       const idle = !!read && !card && !read.unrecognised && !read.field && read.draft !== "unknown";
+      if (idle) sub.doubt = false;
       screen = !read || read.unrecognised || !!read.field || (!card && !read.working && !idle);
       if (info.fresh && ansi !== null && unpainted(ansi)) screen = false;
       if (screen) card = null;
@@ -334,7 +346,7 @@ export function createConversationHub({ tmux: given, pollMs = 1000 }: { tmux: Hu
   return {
     /** Shows `windowId`'s conversation on `ws`, in place of any other, then keeps it current. */
     async open(ws: HubSocket, windowId: string) {
-      const sub: Sub = { windowId, kind: null, conversation: null, pane: null, path: null, end: null, card: null, live: null, told: null, busy: true, status: null, statusAt: 0 };
+      const sub: Sub = { windowId, kind: null, conversation: null, pane: null, path: null, end: null, card: null, live: null, told: null, busy: true, status: null, statusAt: 0, doubt: false };
       subs.set(ws, sub);
       sync();
       try {
@@ -398,6 +410,7 @@ export function createConversationHub({ tmux: given, pollMs = 1000 }: { tmux: Hu
       try {
         const pane = shownPane(ws, windowId);
         const r = await inLane(windowId, () => sendText(tmux, windowId, conversation, text, replace, attached, pane));
+        doubted(ws, windowId, r);
         send(ws, { t: "conv-result", req, ...r });
       } catch (e) {
         failed(ws, req, e);
@@ -428,6 +441,7 @@ export function createConversationHub({ tmux: given, pollMs = 1000 }: { tmux: Hu
     async cycleMode(ws: HubSocket, req: string, windowId: string, conversation: string | null) {
       try {
         const r = await inLane(windowId, () => cycleMode(tmux, windowId, conversation, shownPane(ws, windowId)));
+        doubted(ws, windowId, r);
         send(ws, { t: "conv-result", req, ...r });
         const sub = subs.get(ws);
         if (r.ok && sub?.windowId === windowId) {
@@ -444,6 +458,7 @@ export function createConversationHub({ tmux: given, pollMs = 1000 }: { tmux: Hu
     async interrupt(ws: HubSocket, req: string, windowId: string, conversation: string | null) {
       try {
         const r = await inLane(windowId, () => stop(tmux, windowId, conversation));
+        doubted(ws, windowId, r);
         send(ws, { t: "conv-result", req, ...r });
       } catch (e) {
         failed(ws, req, e);

@@ -380,7 +380,7 @@ export function clipAround(text: string, max: number, query?: string): { text: s
 export const CONV_ERROR: Record<ConvError, string> = {
   "another-conversation": "This tab now holds another conversation",
   "prompt-changed": "This prompt changed: refresh",
-  waiting: "The agent is waiting on a prompt: answer it first",
+  waiting: "The agent isn't at its prompt: answer what its screen shows first",
   "no-agent": "No agent in this tab",
   working: "The agent is busy; try Replace once it's idle",
   // The words may have gone into the prompt and stayed there, or never shown (a survey took a digit, a leading `!`

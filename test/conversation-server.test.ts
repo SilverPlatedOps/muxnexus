@@ -122,6 +122,32 @@ describe("the conversation hub", () => {
     }
   });
 
+  test("a message refused for a screen no reader knows, under a stamp that says done, shows that screen until it is the prompt again", async () => {
+    const { state, tmux } = fakeTmux(claude(transcript(), "done"), pane("codex-update"));
+    const hub = createConversationHub({ tmux, pollMs: 30 });
+    const ws = socket();
+    try {
+      await hub.open(ws, "@1");
+      // The stamp says done: the pane isn't read, so nothing says something is in the way.
+      expect(ws.last("conv-card")).toMatchObject({ card: null, screen: false });
+      await hub.send(ws, "s1", "@1", "sess-1", "hello", null);
+      expect(ws.last("conv-result")).toMatchObject({ req: "s1", ok: false, error: "waiting" });
+      // Now it is: Screen, so the phone can see and clear it, and it stays while the screen is unreadable.
+      await waitFor(() => ws.last("conv-card")?.screen === true || undefined, 1000, "Screen after the refusal");
+      await sleep(100);
+      expect(ws.last("conv-card")).toMatchObject({ card: null, screen: true });
+      // Back at the prompt box: the text box again, and the pane is no longer read on each look.
+      state.screen = pane("claude-idle-empty");
+      await waitFor(() => ws.last("conv-card")?.screen === false || undefined, 1000, "the text box again");
+      const looks = state.captures;
+      await sleep(150);
+      // Only the status line's mode looks at it now (every few seconds), not each tick.
+      expect(state.captures - looks).toBeLessThanOrEqual(1);
+    } finally {
+      hub.stop();
+    }
+  });
+
   test("a waiting stamp over a readable idle prompt shows the text box, not Screen", async () => {
     // Esc or a plain No ends the turn with no hook, so the stamp stays "input" over the prompt box.
     for (const [agent, fixture, expected] of [
