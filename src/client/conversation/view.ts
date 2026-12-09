@@ -1263,6 +1263,24 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
     }
   }
   attachBtn.onclick = () => picker.click();
+  // A picture or file pasted or dropped into the box goes with the message, as one picked with 📎 does; words pasted
+  // stay the box's own.
+  const filesIn = (dt: DataTransfer | null) => [...(dt?.files ?? [])];
+  input.addEventListener("paste", (e) => {
+    const files = filesIn(e.clipboardData);
+    if (files.length === 0 || !target() || asked()) return;
+    e.preventDefault();
+    attach(files);
+  });
+  compose.addEventListener("dragover", (e) => {
+    if ([...(e.dataTransfer?.types ?? [])].includes("Files")) e.preventDefault();
+  });
+  compose.addEventListener("drop", (e) => {
+    const files = filesIn(e.dataTransfer);
+    if (files.length === 0 || !target() || asked()) return;
+    e.preventDefault();
+    attach(files);
+  });
   picker.addEventListener("change", () => {
     attach([...(picker.files ?? [])]);
     // The same file picked again is a change too.
