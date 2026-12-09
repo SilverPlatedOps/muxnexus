@@ -2892,3 +2892,4 @@ body.conv-mode { height: var(--app-height, 100%); }
   #top-solo .tab-new { display: none; }
   #top-solo .tab.solo :is(.pbadge, .mem-chip, .shared-checkout, .note-mark, .panes) { display: none; }
 }
+.conv-restart-work { margin: 6px 0 2px; padding-left: 16px; color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; }

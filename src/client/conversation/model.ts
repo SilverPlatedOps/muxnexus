@@ -387,6 +387,10 @@ export const CONV_ERROR: Record<ConvError, string> = {
   // made it Claude's bash mode): only Screen tells which.
   unsent: "Not sent. Your words may be in the prompt at the desk: check Screen.",
   attachment: "Not sent: an attached file is no longer on the server. Remove it and attach it again.",
+  draft: "Something is typed in its prompt at the desk: send or clear it first",
+  background: "Background work would stop",
+  "not-restarted": "Claude didn't come back: check Screen",
+  options: "Claude was started with options the chat can't repeat: restart it at the desk",
 };
 
 /**

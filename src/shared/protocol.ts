@@ -292,6 +292,11 @@ export type ClientMessage =
   | { t: "conv-stop"; windowId: string; conversation: string | null; req?: string }
   /** Claude's Shift+Tab: its next permission mode (default, accept edits, plan, auto); answered by `conv-result`. */
   | { t: "conv-mode"; req: string; windowId: string; conversation: string | null }
+  /**
+   * Claude quit and resumed in its tab (an installed update runs). `stop`: the background work the user agreed to
+   * stop, as a `background` refusal named it. Answered by `conv-result`.
+   */
+  | { t: "conv-restart"; req: string; windowId: string; conversation: string | null; stop?: string[] }
   /** What the tab's terminal shows now: answered with `conv-screen-result`. */
   | { t: "conv-screen"; req: string; windowId: string }
   /**
@@ -642,7 +647,7 @@ export type ServerMessage =
    * `draft` threw: an `error` message says why. `draftFingerprint` names the
    * draft as read, for a Replace.
    */
-  | { t: "conv-result"; req: string; ok: boolean; error?: ConvError; draft?: string; draftFingerprint?: string }
+  | { t: "conv-result"; req: string; ok: boolean; error?: ConvError; draft?: string; draftFingerprint?: string; work?: string[] }
   /**
    * A capture of the tab's pane with its colours, the pane's size, and the
    * token a key pressed on it carries; empty, 0 × 0 and no token when it

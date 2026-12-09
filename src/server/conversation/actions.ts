@@ -4,7 +4,10 @@
 import type { AgentKind } from "../../shared/chat";
 import type { ConvError, GenericKey } from "../../shared/conversation";
 import type { AgentState } from "../../shared/protocol";
-import { believedState, type Tmux, type WindowAgentInfo } from "../tmux";
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { resolve } from "node:path";
+import { believedState, shellQuote, type Tmux, type WindowAgentInfo } from "../tmux";
 import { adapterFor, type KeyPlan } from "./adapter";
 import { fingerprint, paneLines, rowKey, type PaneRead } from "./pane";
 
@@ -322,17 +325,134 @@ export function stoppedSince(windowId: string, info: WindowAgentInfo): boolean {
   return !!stop && info.since !== undefined && stop.pane === info.paneId && stop.conversation === conversationOf(info) && stop.since === info.since;
 }
 
+/** A `/exit` brings the shell back in about 2 s (measured on 2.1.340, background work stopped included). */
+const EXIT_MS = 10_000;
+/** A resumed Claude stamps its pane once it has loaded the conversation: a long one takes a while. */
+const START_MS = 45_000;
+const RESTART_POLL_MS = 200;
+
+type RestartTmux = ConvTmux & Pick<Tmux, "isShell" | "type" | "capturePane">;
+
+/** Options Restart starts Claude with again as it was started: they take a value, several, or none. */
+const ONE_VALUE = new Set(["--model", "--permission-mode", "--effort", "--fallback-model", "--settings", "--setting-sources", "--mcp-config", "--agent", "--append-system-prompt", "--system-prompt"]);
+const VALUES = new Set(["--add-dir", "--allowedTools", "--allowed-tools", "--disallowedTools", "--disallowed-tools"]);
+const SWITCHES = new Set(["--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--verbose", "--debug", "--ide", "--strict-mcp-config", "--chrome", "--no-chrome"]);
+
 /**
- * Claude's permission mode as its prompt's footer names it (`⏵⏵ auto mode on`, `⏸ plan mode on`): `auto mode`,
- * `accept edits`, `plan mode`, `bypass permissions`; "default" when the footer names none.
+ * The options to start Claude with again, from the arguments it was started with: its resume (`--resume <x>`,
+ * `--continue`, `--fork-session`, `--session-id <x>`) is Restart's own, left out. Null when any other argument is one
+ * this doesn't know (or a prompt): repeating it, or leaving it out, could start a Claude unlike the one quit.
  */
-export function claudeMode(ansi: string): string {
-  const rows = paneLines(ansi).map((l) => l.text).slice(-8).reverse();
-  for (const t of rows) {
-    const m = /(?:⏵⏵|⏸)\s+(.+?)\s+on\b/u.exec(t);
-    if (m) return m[1]!.trim();
+export function relaunchOptions(argv: string[]): string[] | null {
+  const keep: string[] = [];
+  for (let i = 1; i < argv.length; i++) {
+    const [flag, inline] = argv[i]!.startsWith("--") && argv[i]!.includes("=") ? [argv[i]!.slice(0, argv[i]!.indexOf("=")), argv[i]!] : [argv[i]!, null];
+    const valueNext = () => i + 1 < argv.length && !argv[i + 1]!.startsWith("-");
+    if (flag === "--resume" || flag === "-r") {
+      if (inline === null && valueNext()) i++;
+    } else if (flag === "--session-id") {
+      if (inline === null) i++;
+    } else if (flag === "--continue" || flag === "-c" || flag === "--fork-session") {
+      // Restart's own.
+    } else if (SWITCHES.has(flag) && inline === null) {
+      keep.push(flag);
+    } else if (ONE_VALUE.has(flag)) {
+      if (inline !== null) keep.push(inline);
+      else if (i + 1 < argv.length) keep.push(flag, argv[++i]!);
+      else return null;
+    } else if (VALUES.has(flag)) {
+      if (inline !== null) keep.push(inline);
+      else {
+        keep.push(flag);
+        if (!valueNext()) return null;
+        while (valueNext()) keep.push(argv[++i]!);
+      }
+    } else {
+      return null;
+    }
   }
-  return "default";
+  return keep;
+}
+
+/** The arguments a process was started with: exact from /proc (Linux), else `ps`'s line split on spaces (a Mac). */
+export async function argvOf(pid: number): Promise<string[] | null> {
+  try {
+    const raw = readFileSync(`/proc/${pid}/cmdline`, "utf8");
+    if (raw) return raw.replace(/\0$/, "").split("\0");
+  } catch {
+    // No /proc: ask ps.
+  }
+  const p = Bun.spawn(["ps", "-ww", "-o", "args=", "-p", String(pid)], { stdout: "pipe", stderr: "ignore" });
+  const line = (await new Response(p.stdout).text()).trim();
+  await p.exited;
+  return line ? line.split(/\s+/) : null;
+}
+export type RestartResult = { ok: true } | Refusal | { ok: false; error: "background"; work: string[] };
+
+/**
+ * Claude quit and started again in its tab, in the same conversation: `/exit`, then `claude --resume <transcript>`,
+ * as at the desk, so an update installed (`Restart to update`) runs. A plain resume keeps the session id, so the
+ * phone keeps the conversation. Only from an idle, empty prompt. Under the profile the agent ran with: its stamp's
+ * config dir, or the variable unset for the default one (Claude reads an explicit ~/.claude as signed out).
+ *
+ * Exiting stops background work. With any, Claude asks; it is told Stay, and the work it named comes back for the
+ * user to see. Asked again with `stop` (the work they saw), the same question is answered Exit and stop tasks; work
+ * that changed since is shown anew. Never Move to background: that keeps the whole session running outside the tab
+ * (`claude attach`), and a resume beside it would be two Claudes on one transcript.
+ */
+export async function restart(
+  tmux: RestartTmux, windowId: string, conversation: string | null, stop: string[] | null = null, pane: string | null = null,
+  timing = { exitMs: EXIT_MS, startMs: START_MS, every: RESTART_POLL_MS }, home: string = homedir(),
+  argsOf: (pid: number) => Promise<string[] | null> = argvOf,
+): Promise<RestartResult> {
+  const info = await tmux.agentOfWindow(windowId);
+  if (!info || info.kind !== "claude") return refuse("no-agent");
+  if (!boundTo(info, conversation, pane)) return refuse("another-conversation");
+  const transcript = info.conversation?.transcriptPath;
+  const sessionId = info.conversation?.sessionId;
+  // With nothing to resume, an exit would only lose the tab's agent.
+  if (!transcript || !sessionId || !existsSync(transcript)) return refuse("not-restarted");
+  if ((await believedState(info)) === "running") return refuse("working");
+  // Started again as it was: its options, read before it quits (`claude --model x` comes back on x).
+  const argv = info.pid ? await argsOf(info.pid).catch(() => null) : null;
+  const options = argv ? relaunchOptions(argv) : null;
+  if (!options) return refuse("options");
+  const b = bound(windowId, info);
+  // Typed into a dialog its letters would be keys; over a draft, part of it.
+  const typed = await guarded(tmux, b, onPane("claude", (r) =>
+    r.dialog || r.unrecognised ? "waiting" : r.working ? "working" : r.draft !== "empty" ? "draft" : { write: { paste: "/exit" } }));
+  if (!typed.ok) return typed;
+  const sent = await submit(tmux, b, "claude", "/exit");
+  if (!sent.ok) return sent;
+  const deadline = Date.now() + timing.exitMs;
+  let stopped = false;
+  for (;;) {
+    await Bun.sleep(timing.every);
+    if (await tmux.isShell(info.paneId)) break;
+    if (Date.now() > deadline) return refuse("not-restarted");
+    if (stopped) continue;
+    const ansi = await tmux.capturePane(info.paneId).catch(() => null);
+    const card = ansi === null ? null : adapterFor("claude").readPane(ansi).dialog;
+    if (card?.kind !== "exit") continue;
+    const work = card.detail ? card.detail.split("\n") : [];
+    const agreed = stop !== null && stop.join("\n") === work.join("\n");
+    // Either answer only to the question as read.
+    const r = await guarded(tmux, b, onPane("claude", (x) => (x.dialog?.fingerprint === card.fingerprint ? { write: { keys: [agreed ? "1" : "3"] } } : "waiting")));
+    if (!r.ok) return r;
+    if (!agreed) return { ok: false, error: "background", work };
+    stopped = true;
+  }
+  const dir = info.configDir && resolve(info.configDir) !== resolve(home, ".claude") ? info.configDir : null;
+  const prefix = dir ? `CLAUDE_CONFIG_DIR=${shellQuote(dir)} ` : "env -u CLAUDE_CONFIG_DIR ";
+  await tmux.type(info.paneId, `${prefix}${["claude", ...options.map(shellQuote), "--resume", shellQuote(transcript)].join(" ")}`);
+  // Its SessionStart stamp is the proof: a line left on the prompt, or a Claude that started and quit, looks the same otherwise.
+  const until = Date.now() + timing.startMs;
+  while (Date.now() < until) {
+    await Bun.sleep(timing.every);
+    const now = await tmux.agentOfWindow(windowId).catch(() => null);
+    if (now?.kind === "claude" && now.pid !== info.pid && now.conversation?.sessionId === sessionId) return { ok: true };
+  }
+  return refuse("not-restarted");
 }
 
 /** Claude's Shift+Tab: the next permission mode, with no dialog up (the key would answer it). */

@@ -193,6 +193,27 @@ function inputBox(texts: string[]): Box | null {
   return { top, bottom };
 }
 
+/**
+ * What Claude draws around its prompt box, never in the conversation above it: the permission mode in the footer
+ * under the box (`⏵⏵ auto mode on`, `⏸ plan mode on`; "default" when it names none) and, on the row right over the
+ * box, `✔ Update installed · Restart to update`. Null with no box on screen (a dialog up, a shell).
+ */
+export function aroundPrompt(ansi: string): { mode: string; update: boolean } | null {
+  const texts = paneLines(ansi).map((l) => l.text.trimEnd());
+  const box = inputBox(texts);
+  if (!box) return null;
+  let mode = "default";
+  for (const t of texts.slice(box.bottom + 1)) {
+    const m = /(?:⏵⏵|⏸)\s+(.+?)\s+on\b/u.exec(t);
+    if (m) {
+      mode = m[1]!.trim();
+      break;
+    }
+  }
+  const over = texts[box.top - 1] ?? "";
+  return { mode, update: /✔ Update installed · Restart to update$/u.test(over) };
+}
+
 function draftIn(lines: PaneLine[], texts: string[], box: Box): Pick<PaneRead, "draft" | "draftText" | "queued"> {
   const rest = texts[box.top + 1]!.slice(2);
   const more = texts.slice(box.top + 2, box.bottom).map((t) => t.slice(2));
@@ -536,13 +557,49 @@ function trust(texts: string[]): Card | null {
   };
 }
 
+const EXIT_TITLE = "Background work is running";
+const EXIT_ASK = "The following will stop when you exit:";
+const EXIT_FOOTER = "Enter to confirm · Esc to cancel";
+const EXIT_OPTIONS = ["Exit and stop tasks", "Move to background and exit", "Stay"];
+
+/**
+ * `/exit` with background work running (2.1.340): under a `▔` border, the title, `The following will stop when you
+ * exit:`, the work (`shell · Sleep 900 seconds in background`, a row or more each), then `❯ 1. Exit and stop tasks`,
+ * `2. Move to background and exit` (the whole session goes on in the background, `claude attach` brings it back) and
+ * `3. Stay`. A digit picks at once. The work is the detail, one row each as drawn.
+ */
+export function exitDialog(texts: string[]): Card | null {
+  const foot = footerOf(texts);
+  if (!foot || foot.text !== EXIT_FOOTER) return null;
+  let end = foot.at;
+  while (end > 0 && blank(texts[end - 1]!)) end--;
+  const first = end - EXIT_OPTIONS.length;
+  if (first < 1 || !blank(texts[first - 1]!)) return null;
+  const opts = texts.slice(first, end).map((t, k) => optionRow(t, "❯", first + k));
+  if (opts.some((o, k) => !o || o.index !== k + 1 || o.label.trim() !== EXIT_OPTIONS[k])) return null;
+  const title = findRowBack(texts, (t) => t.trim() === EXIT_TITLE, first);
+  if (title < 1 || texts[title + 1]?.trim() !== EXIT_ASK || !isRule(texts[title - 1]!, "▔")) return null;
+  // Between the question and the options: the work, indented as the dialog is, and nothing else.
+  const between = texts.slice(title + 2, first - 1);
+  if (between.some((t) => !blank(t) && indentOf(t) < 2)) return null;
+  const work = between.filter((t) => !blank(t)).map((t) => t.trim());
+  if (work.length === 0) return null;
+  const labels = opts.map((o) => o!.label.trim());
+  return {
+    kind: "exit", title: EXIT_TITLE, description: EXIT_ASK, detail: work.join("\n"),
+    // Backgrounding the whole session is a lasting change: offered, not the main button.
+    options: labels.map((label, k) => ({ index: k + 1, label, ...(k === 1 ? { secondary: true } : {}) })),
+    fingerprint: fingerprint(["exit", ...work, ...labels]), ...highlighted(opts as PaneOption[]),
+  };
+}
+
 function readPane(ansi: string): PaneRead {
   try {
     const lines = paneLines(ansi);
     const texts = lines.map((l) => l.text.trimEnd());
     const box = inputBox(texts);
     if (box) return { dialog: null, unrecognised: false, ...draftIn(lines, texts, box), working: workingAround(texts, box) };
-    const dialog = permission(lines, texts) ?? plan(lines, texts) ?? question(lines, texts) ?? review(lines, texts) ?? trust(texts);
+    const dialog = permission(lines, texts) ?? plan(lines, texts) ?? question(lines, texts) ?? review(lines, texts) ?? trust(texts) ?? exitDialog(texts);
     if (dialog) return { dialog, unrecognised: false, draft: "unknown", working: false };
     const field = permission(lines, texts, true) ?? plan(lines, texts, true) ?? question(lines, texts, true);
     return field ? { ...UNREADABLE, field: { fingerprint: field.fingerprint, text: field.words ?? "" } } : { ...UNREADABLE };

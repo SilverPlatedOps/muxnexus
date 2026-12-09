@@ -920,7 +920,7 @@ export class Tmux {
    * any agent started before the hook was installed. `pane_current_command` is
    * the kernel's own answer and needs no cooperation from the agent.
    */
-  private async isShell(target: string): Promise<boolean> {
+  async isShell(target: string): Promise<boolean> {
     const raw = await this.run(["display", "-p", "-t", target, "#{pane_current_command}"]).catch(() => "");
     return SHELLS.has(raw.trim());
   }

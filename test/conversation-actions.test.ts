@@ -947,13 +947,20 @@ describe("send with attachments", () => {
   }, 15_000);
 });
 
-test("Claude's permission mode is read from its prompt's footer", async () => {
-  const { claudeMode } = await import("../src/server/conversation/actions");
-  const screen = (footer: string) => ["╭───╮", "│ > │", "╰───╯", footer, ""].join("\r\n");
-  expect(claudeMode(screen("  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt"))).toBe("auto mode");
-  expect(claudeMode(screen("  ⏵⏵ accept edits on (shift+tab to cycle)"))).toBe("accept edits");
-  expect(claudeMode(screen("  ⏸ plan mode on (shift+tab to cycle)"))).toBe("plan mode");
-  expect(claudeMode(screen("  ? for shortcuts"))).toBe("default");
+test("Claude's permission mode is read from the footer under its prompt box, never from the conversation", async () => {
+  const { aroundPrompt } = await import("../src/server/conversation/claude");
+  const lines = raw("claude-idle-empty").split("\n");
+  // Row 8 is the footer (2.1.322's `⏸ manual mode on · ? for shortcuts`): replaced with the one to read.
+  const under = (footer: string) => [...lines.slice(0, 8), footer, ...lines.slice(9)].join("\n");
+  expect(aroundPrompt(lines.join("\n"))?.mode).toBe("manual mode");
+  expect(aroundPrompt(under("  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt"))?.mode).toBe("auto mode");
+  expect(aroundPrompt(under("  ⏵⏵ accept edits on (shift+tab to cycle)"))?.mode).toBe("accept edits");
+  expect(aroundPrompt(under("  ⏸ plan mode on (shift+tab to cycle)"))?.mode).toBe("plan mode");
+  expect(aroundPrompt(under("  ? for shortcuts"))?.mode).toBe("default");
+  // Said in the conversation, over the box: not the mode, which the footer names.
+  expect(aroundPrompt([...lines.slice(0, 2), "  ⏸ plan mode on", ...lines.slice(2)].join("\n"))?.mode).toBe("manual mode");
+  // No box on screen (a dialog up): nothing to say.
+  expect(aroundPrompt(raw("claude-bash-permission"))).toBeNull();
 });
 
 test("Shift+Tab goes to Claude's prompt, never to a dialog it would answer, and only for the conversation shown", async () => {
@@ -967,4 +974,119 @@ test("Shift+Tab goes to Claude's prompt, never to a dialog it would answer, and 
   const other = fakeTmux(claudeAgent({ state: "done" }), [raw("claude-idle-empty")]);
   expect(await cycleMode(other, "@30", "sess-2")).toEqual({ ok: false, error: "another-conversation" });
   expect(other.writes()).toEqual([]);
+});
+
+describe("Restart", () => {
+  const { restart } = require("../src/server/conversation/actions") as typeof import("../src/server/conversation/actions");
+  const FAST = { exitMs: 400, startMs: 400, every: 5 };
+  const TYPED = raw("claude-idle-draft").replace("hello draft", "/exit");
+  const WORK = ["shell · Sleep 900 seconds in background"];
+
+  /**
+   * A Claude tab as the lab showed it: `/exit` pasted and entered brings the shell back, or with background work its
+   * question (1 stops the work and exits, 3 stays); a line typed at the shell starts Claude again, same session, new pid.
+   */
+  function tab(o: { work?: boolean; screen?: string; agent?: Partial<WindowAgentInfo>; comesBack?: boolean } = {}) {
+    let at: "idle" | "typed" | "dialog" | "shell" | "back" = "idle";
+    const writes: string[] = [];
+    const agent = claudeAgent({ pid: 100, configDir: "/home/me/.claude-work", ...o.agent });
+    const ansi = () => ({ idle: o.screen ?? raw("claude-idle-empty"), typed: TYPED, dialog: raw("claude-exit-background"), shell: "$ ", back: raw("claude-idle-empty") })[at];
+    const who = () => (at === "shell" ? null : at === "back" ? { ...agent, pid: 200 } : agent);
+    const tmux = {
+      writes,
+      async agentOfWindow(_w: string) { return who(); },
+      async snapshot(_w: string, _p: string) { return { agent: who(), active: "%1", ansi: ansi() }; },
+      async capturePane(_p: string) { return ansi(); },
+      async pasteInto(_p: string, text: string) { writes.push(`paste ${text}`); if (at === "idle" && text === "/exit") at = "typed"; },
+      async sendKeys(_p: string, keys: string[]) {
+        writes.push(`keys ${keys.join(" ")}`);
+        const k = keys.join(" ");
+        if (at === "typed" && k === "Enter") at = o.work ? "dialog" : "shell";
+        else if (at === "dialog" && k === "1") at = "shell";
+        else if (at === "dialog" && k === "3") at = "idle";
+      },
+      async isShell(_t: string) { return at === "shell"; },
+      async type(_t: string, line: string) { writes.push(`type ${line}`); if (at === "shell" && o.comesBack !== false) at = "back"; },
+    };
+    return tmux;
+  }
+  const resume = `claude --resume '${SINGLE}'`;
+  const plain = async () => ["claude"];
+
+  test("exits and resumes the same conversation under the profile it ran with", async () => {
+    const t = tab();
+    expect(await restart(t, "@1", "sess-1", null, null, FAST, "/home/me", plain)).toEqual({ ok: true });
+    expect(t.writes).toEqual(["paste /exit", "keys Enter", `type CLAUDE_CONFIG_DIR='/home/me/.claude-work' ${resume}`]);
+    // The default profile runs with the variable unset: an explicit ~/.claude reads as signed out.
+    for (const configDir of ["/home/me/.claude", undefined]) {
+      const d = tab({ agent: { configDir } });
+      expect(await restart(d, "@1", "sess-1", null, null, FAST, "/home/me", plain)).toEqual({ ok: true });
+      expect(d.writes.at(-1)).toBe(`type env -u CLAUDE_CONFIG_DIR ${resume}`);
+    }
+  });
+
+  test("background work: Stay, and the work named, until the user agrees to stop that very work", async () => {
+    const asked = tab({ work: true });
+    expect(await restart(asked, "@1", "sess-1", null, null, FAST, "/home/me", plain)).toEqual({ ok: false, error: "background", work: WORK });
+    expect(asked.writes).toEqual(["paste /exit", "keys Enter", "keys 3"]);
+    // Agreed to other work than Claude names now: asked again.
+    const other = tab({ work: true });
+    expect(await restart(other, "@1", "sess-1", ["shell · something else"], null, FAST, "/home/me", plain)).toEqual({ ok: false, error: "background", work: WORK });
+    expect(other.writes.at(-1)).toBe("keys 3");
+    const agreed = tab({ work: true });
+    expect(await restart(agreed, "@1", "sess-1", WORK, null, FAST, "/home/me", plain)).toEqual({ ok: true });
+    expect(agreed.writes).toEqual(["paste /exit", "keys Enter", "keys 1", `type CLAUDE_CONFIG_DIR='/home/me/.claude-work' ${resume}`]);
+  });
+
+  test("only from an idle, empty prompt of the conversation shown", async () => {
+    const drafted = tab({ screen: raw("claude-idle-draft") });
+    expect(await restart(drafted, "@1", "sess-1", null, null, FAST, "/home/me", plain)).toEqual({ ok: false, error: "draft" });
+    const asking = tab({ screen: raw("claude-bash-permission") });
+    expect(await restart(asking, "@1", "sess-1", null, null, FAST, "/home/me", plain)).toEqual({ ok: false, error: "waiting" });
+    const busy = tab({ agent: { state: "running", since: Math.floor(Date.now() / 1000) } });
+    expect(await restart(busy, "@1", "sess-1", null, null, FAST, "/home/me", plain)).toEqual({ ok: false, error: "working" });
+    const other = tab();
+    expect(await restart(other, "@1", "sess-2", null, null, FAST, "/home/me", plain)).toEqual({ ok: false, error: "another-conversation" });
+    const gone = tab({ agent: { conversation: { sessionId: "sess-1", transcriptPath: "/nonexistent/sess-1.jsonl" } } });
+    expect(await restart(gone, "@1", "sess-1", null, null, FAST, "/home/me", plain)).toEqual({ ok: false, error: "not-restarted" });
+    for (const t of [drafted, asking, busy, other, gone]) expect(t.writes).toEqual([]);
+  });
+
+  test("starts Claude again with the options it was started with; with ones it can't repeat, nothing is done", async () => {
+    const t = tab({ agent: { configDir: "/home/me/.claude/" } });
+    const argv = async () => ["claude", "--model", "claude-haiku-5-5", "--dangerously-skip-permissions", "--add-dir", "/srv/a b", "/srv/c", "--resume", "/old.jsonl"];
+    expect(await restart(t, "@1", "sess-1", null, null, FAST, "/home/me", argv)).toEqual({ ok: true });
+    // The default profile spelled with a trailing slash is still the default one.
+    expect(t.writes.at(-1)).toBe(`type env -u CLAUDE_CONFIG_DIR claude '--model' 'claude-haiku-5-5' '--dangerously-skip-permissions' '--add-dir' '/srv/a b' '/srv/c' --resume '${SINGLE}'`);
+    for (const odd of [["claude", "--some-new-flag"], ["claude", "write me a poem"], ["claude", "--model"]]) {
+      const u = tab();
+      expect(await restart(u, "@1", "sess-1", null, null, FAST, "/home/me", async () => odd)).toEqual({ ok: false, error: "options" });
+      expect(u.writes).toEqual([]);
+    }
+    const unread = tab();
+    expect(await restart(unread, "@1", "sess-1", null, null, FAST, "/home/me", async () => null)).toEqual({ ok: false, error: "options" });
+  });
+
+  test("a resume typed that starts no Claude is said, not taken for a restart", async () => {
+    const t = tab({ comesBack: false });
+    expect(await restart(t, "@1", "sess-1", null, null, FAST, "/home/me", plain)).toEqual({ ok: false, error: "not-restarted" });
+  });
+});
+
+test("the exit card's answers are their digits, which Claude takes at once", async () => {
+  const exitCard = adapterFor("claude").readPane(raw("claude-exit-background")).dialog!;
+  const t = fakeTmux(claudeAgent(), [raw("claude-exit-background"), raw("claude-exit-background"), raw("claude-idle-empty")]);
+  expect(await answer(t, "@1", "sess-1", exitCard.fingerprint, 3)).toEqual({ ok: true });
+  expect(t.writes()).toEqual([["sendKeys", "%1", ["3"]]]);
+});
+
+test("an installed update waiting for a restart is read off the row right over the prompt box, nowhere else", async () => {
+  const { aroundPrompt } = await import("../src/server/conversation/claude");
+  const lines = raw("claude-idle-empty").split("\n");
+  expect(aroundPrompt(lines.join("\n"))?.update).toBe(false);
+  // The box's top rule is row 5: the notice drawn right over it, as Claude does (a fresh Claude, blank rows under).
+  const notice = "                                                             ✔ Update installed · Restart to update";
+  expect(aroundPrompt([...lines.slice(0, 5), notice, ...lines.slice(5)].join("\n"))?.update).toBe(true);
+  // The same words in the conversation, higher up: no update.
+  expect(aroundPrompt([...lines.slice(0, 2), notice, "", ...lines.slice(2)].join("\n"))?.update).toBe(false);
 });

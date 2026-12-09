@@ -876,3 +876,12 @@ test("a working Codex gives its seconds and no rows", () => {
   expect(adapterFor("codex").live(raw("codex-idle-empty"))).toBeNull();
   expect(adapterFor("codex").live(raw("codex-approval"))).toBeNull();
 });
+
+test("Claude's /exit with background work running is a card: the work, then Exit and stop tasks, Move to background (aside), Stay", () => {
+  expect(claude("exit-background").dialog).toEqual({
+    kind: "exit", title: "Background work is running", description: "The following will stop when you exit:",
+    detail: "shell · Sleep 900 seconds in background",
+    options: [{ index: 1, label: "Exit and stop tasks" }, { index: 2, label: "Move to background and exit", secondary: true }, { index: 3, label: "Stay" }],
+    fingerprint: expect.any(String), selected: 1,
+  });
+});

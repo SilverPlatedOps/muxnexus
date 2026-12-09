@@ -96,6 +96,8 @@ const CODEX_COMMANDS: Command[] = [
   { name: "/init", what: "write an AGENTS.md for this repo" },
 ];
 
+/** Longer than the server takes to give up on a restart (10 s to exit, 45 s to start again). */
+const RESTART_WAIT_MS = 70_000;
 /** How much of a step's input or output is shown behind the tap: the server sends them whole. */
 const CLIP = 4000;
 /** Scrolled this close to the top, the page before is asked for. */
@@ -296,6 +298,10 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
   let status: ConvStatus | null = null;
   /** A Shift+Tab on its way: the button waits for its answer. */
   let modeReq: string | null = null;
+  /** A restart on its way, and the tab it is for: its answer is heard wherever the phone has moved since. */
+  let restartReq: { req: string; tab: string } | null = null;
+  /** The background work a restart would stop, as Claude named it: the user agrees to stop it, or not. */
+  let restartWork: string[] | null = null;
 
   const body = el("div", "conv-body");
   const older = button("conv-older");
@@ -488,8 +494,8 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
       infoBadge.textContent = b.initial;
     }
     // A mode that changes what Claude does unasked is worth the strip's room; the usual one isn't.
-    const mode = status?.mode && status.mode !== "default" && status.mode !== "auto mode" ? status.mode.replace(/ mode$/, "") : "";
-    infoText.textContent = [words, mode].filter(Boolean).join(" · ");
+    const mode = status?.mode && !["default", "manual mode", "auto mode"].includes(status.mode) ? status.mode.replace(/ mode$/, "") : "";
+    infoText.textContent = [words, mode, status?.update ? "update ready" : ""].filter(Boolean).join(" · ");
     infoText.hidden = !words;
     infoQuota.textContent = quota?.text ?? "";
     infoQuota.className = `conv-info-quota${quota ? ` ${trafficLight(quota.percent)}` : ""}`;
@@ -498,6 +504,50 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
     infoPlan.hidden = !plan;
     info.setAttribute("aria-label", ["Status", words, quota?.text, plan ? `plan ${plan.done} of ${plan.total} done` : ""].filter(Boolean).join(", "));
     if (!sheet.hidden && !statusPane.hidden) paintStatus();
+  }
+
+  /**
+   * Claude quit and opened again on this conversation, as `/exit` and `claude --resume` at the desk: an update
+   * installed runs. Background work stops with it, so with any the user sees it first and agrees, or doesn't.
+   */
+  function restartRow(row: (label: string, ...value: (string | Node)[]) => HTMLElement, s: ConvStatus): HTMLElement {
+    const send = (stop?: string[]) => {
+      if (!windowId || restartReq) return;
+      const req = `restart-${++seq}`;
+      restartReq = { req, tab: windowId };
+      deps.send({ t: "conv-restart", req, windowId, conversation, ...(stop ? { stop } : {}) });
+      // The server answers within a minute (an exit, then a resume); an answer lost with the connection never comes.
+      setTimeout(() => {
+        if (restartReq?.req !== req) return;
+        restartReq = null;
+        deps.toast("No word on the restart: look at the tab");
+        if (!sheet.hidden && !statusPane.hidden) paintStatus();
+      }, RESTART_WAIT_MS);
+      restartWork = null;
+      deps.toast("Restarting Claude…");
+      paintStatus();
+    };
+    const box = el("div", "conv-choices");
+    if (restartWork) {
+      const list = el("ul", "conv-restart-work");
+      for (const w of restartWork) list.append(el("li", undefined, w));
+      const work = restartWork;
+      const go = button("conv-choice", "Stop it and restart");
+      go.onclick = () => send(work);
+      const no = button("conv-choice", "Cancel");
+      no.onclick = () => {
+        restartWork = null;
+        paintStatus();
+      };
+      box.append(go, no);
+      return row("Claude", "Restarting stops this background work:", list, box);
+    }
+    const again = button("conv-choice", restartReq ? "Restarting…" : s.update ? "Restart to update" : "Restart");
+    again.disabled = asked() || restartReq !== null || working;
+    again.onclick = () => send();
+    box.append(again);
+    const what = s.update ? "An update is installed" : "Running";
+    return row("Claude", what, el("div", "conv-status-dim", "quits it and opens this conversation again"), box);
   }
 
   const MARK: Record<string, string> = { completed: "✓", in_progress: "◐", pending: "○" };
@@ -534,6 +584,7 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
       box.append(next);
       parts.push(row("Mode", s.mode, el("div", "conv-status-dim", "what Claude may do without asking"), box));
     }
+    if (agent === "claude" && shownWindow()?.conversation) parts.push(restartRow(row, s));
     if (s.context !== undefined) {
       const of = s.window ? ` of ${s.window.toLocaleString()} (${Math.round((s.context / s.window) * 100)}%)` : "";
       parts.push(row("Context", `${s.context.toLocaleString()} tokens${of}`, el("div", "conv-status-dim", "what the last request sent the model")));
@@ -1558,6 +1609,7 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
       // The new conversation's status follows its `conv`.
       status = null;
       modeReq = null;
+      restartWork = null;
       resetSheet();
       waiting.reset();
       card = null;
@@ -1660,6 +1712,17 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
   }
 
   function result(m: Extract<ServerMessage, { t: "conv-result" }>) {
+    if (m.req === restartReq?.req) {
+      const tab = restartReq.tab;
+      restartReq = null;
+      if (m.ok) deps.toast("Claude restarted");
+      else if (m.error === "background" && tab === windowId) {
+        restartWork = m.work ?? [];
+        openSheet("Status", statusPane);
+      } else deps.toast(m.error ? CONV_ERROR[m.error] : "Couldn't restart Claude");
+      if (!sheet.hidden && !statusPane.hidden) paintStatus();
+      return;
+    }
     if (m.req === modeReq) {
       modeReq = null;
       if (!m.ok) deps.toast(m.error ? CONV_ERROR[m.error] : "Couldn't change the mode");
@@ -1795,6 +1858,7 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
       conversation = null;
       status = null;
       modeReq = null;
+      restartWork = null;
       fresh = false;
       items = [];
       orphans = [];
@@ -1841,6 +1905,7 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
       conversation = null;
       status = null;
       modeReq = null;
+      restartWork = null;
       paintInfo();
       fresh = false;
       items = [];

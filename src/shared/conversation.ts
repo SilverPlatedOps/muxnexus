@@ -41,8 +41,11 @@ export interface CardOption {
 
 /** A dialog the agent is waiting on, read from its pane. */
 export interface Card {
-  /** `trust`: the agent's first screen in a folder not trusted yet, before it runs anything (its hooks included). */
-  kind: "permission" | "plan" | "question" | "approval" | "trust";
+  /**
+   * `trust`: the agent's first screen in a folder not trusted yet, before it runs anything (its hooks included).
+   * `exit`: Claude asked to exit (`/exit`) with background work running, which exiting stops.
+   */
+  kind: "permission" | "plan" | "question" | "approval" | "trust" | "exit";
   title: string;
   /** What the agent says the request does, in its words (a Bash permission's description): plain text. */
   description?: string;
@@ -75,7 +78,12 @@ export interface Live {
  * `unsent`: the words were pasted, but Enter wasn't pressed: the screen changed, or the prompt never showed them, so
  * they may be waiting in the desk's prompt. `attachment`: a file attached is no longer on the server.
  */
-export type ConvError = "another-conversation" | "prompt-changed" | "waiting" | "no-agent" | "working" | "unsent" | "attachment";
+export type ConvError = "another-conversation" | "prompt-changed" | "waiting" | "no-agent" | "working" | "unsent" | "attachment"
+  /**
+   * Restart: words in the prompt at the desk; work that exiting would stop (`work` names it); Claude not back;
+   * Claude started with options Restart can't repeat.
+   */
+  | "draft" | "background" | "not-restarted" | "options";
 export type GenericKey = "1" | "2" | "3" | "4" | "5" | "Enter" | "Escape" | "Up" | "Down" | "Tab";
 
 /**
@@ -113,5 +121,7 @@ export interface ConvStatus {
   limits?: ConvLimit[];
   /** Claude's permission mode, from its screen: `default`, `accept edits`, `plan mode`, `auto mode`… */
   mode?: string;
+  /** Claude says an update is installed and waits for a restart to run it (`Restart to update`). */
+  update?: true;
 }
 

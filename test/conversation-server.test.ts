@@ -81,6 +81,8 @@ function fakeTmux(agent: Partial<WindowAgentInfo> | null, screen: string) {
       if (state.cleared !== null && keys.join(" ") === "C-c") state.screen = state.cleared;
     },
     async paneSize(_paneId: string) { return { cols: 80, rows: 24 }; },
+    async isShell(_target: string) { return false; },
+    async type(target: string, line: string) { state.writes.push(`type ${target} ${line}`); },
   };
   return { state, tmux };
 }

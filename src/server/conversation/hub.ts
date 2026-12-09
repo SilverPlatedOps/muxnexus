@@ -7,7 +7,8 @@ import type { Card, GenericKey, Live } from "../../shared/conversation";
 import type { ServerMessage } from "../../shared/protocol";
 import { believedState, type Tmux, type WindowAgentInfo } from "../tmux";
 import { adapterFor } from "./adapter";
-import { afterStop, answer, claudeMode, conversationOf, cycleMode, pressKey, screenNow, sendText, stop, stoppedSince, type Attached } from "./actions";
+import { afterStop, answer, conversationOf, cycleMode, pressKey, restart, screenNow, sendText, stop, stoppedSince, type Attached } from "./actions";
+import { aroundPrompt } from "./claude";
 import { paneLines } from "./pane";
 import { changesIn, diffOf } from "./changes";
 import { linksIn, readPage, readSince, searchFile } from "./reader";
@@ -21,7 +22,7 @@ import { createStatusReader } from "./status";
  * changes because the phone looked.
  */
 
-export type HubTmux = Pick<Tmux, "agentOfWindow" | "activePane" | "capturePane" | "snapshot" | "pasteInto" | "sendKeys" | "paneSize">;
+export type HubTmux = Pick<Tmux, "agentOfWindow" | "activePane" | "capturePane" | "snapshot" | "pasteInto" | "sendKeys" | "paneSize" | "isShell" | "type">;
 
 /** What the hub needs of a socket; Bun's ServerWebSocket is one. */
 export interface HubSocket {
@@ -110,6 +111,9 @@ export function withTrustingClaude(tmux: HubTmux): HubTmux {
     pasteInto: tmux.pasteInto.bind(tmux),
     sendKeys: tmux.sendKeys.bind(tmux),
     paneSize: (paneId) => tmux.paneSize(paneId),
+    isShell: (target) => tmux.isShell(target),
+    // A line at a shell, the agent gone: Restart's resume, after its guarded `/exit`.
+    type: tmux.type.bind(tmux),
   };
 }
 
@@ -132,7 +136,9 @@ export function createConversationHub({ tmux: given, pollMs = 1000 }: { tmux: Hu
     const read = await readStatus(sub.kind, sub.path).catch(() => null);
     // Claude's permission mode is on its screen alone: read with the transcript, so it is as fresh as the rest.
     const ansi = read && sub.kind === "claude" && sub.pane ? await tmux.capturePane(sub.pane).catch(() => null) : null;
-    const now = read && ansi !== null ? { ...read, mode: claudeMode(ansi) } : read;
+    // Read only with the prompt box on screen (around it, never in the conversation): a dialog up says neither.
+    const around = ansi === null ? null : aroundPrompt(ansi);
+    const now = read && around ? { ...read, mode: around.mode, ...(around.update ? { update: true as const } : {}) } : read;
     if (!now || !current(ws, sub)) return;
     const json = JSON.stringify(now);
     if (json === sub.status) return;
@@ -202,7 +208,7 @@ export function createConversationHub({ tmux: given, pollMs = 1000 }: { tmux: Hu
   /** A write refused for the screen in the way: the next looks read it, so the phone sees what is there. */
   function doubted(ws: HubSocket, windowId: string, r: { ok: boolean; error?: string }) {
     const sub = subs.get(ws);
-    if (!r.ok && r.error === "waiting" && sub?.windowId === windowId) sub.doubt = true;
+    if (!r.ok && (r.error === "waiting" || r.error === "not-restarted") && sub?.windowId === windowId) sub.doubt = true;
   }
 
   async function card(ws: HubSocket, sub: Sub, info: WindowAgentInfo | null, news: boolean) {
@@ -431,6 +437,17 @@ export function createConversationHub({ tmux: given, pollMs = 1000 }: { tmux: Hu
       try {
         const pane = shownPane(ws, windowId);
         const r = await inLane(windowId, () => answer(tmux, windowId, conversation, fingerprint, option, text, pane));
+        send(ws, { t: "conv-result", req, ...r });
+      } catch (e) {
+        failed(ws, req, e);
+      }
+    },
+
+    /** Claude quit and resumed in its tab; its own pane is watched meanwhile, so a question it asks shows. */
+    async restart(ws: HubSocket, req: string, windowId: string, conversation: string | null, stop: string[] | null) {
+      try {
+        const r = await inLane(windowId, () => restart(tmux, windowId, conversation, stop, shownPane(ws, windowId)));
+        doubted(ws, windowId, r);
         send(ws, { t: "conv-result", req, ...r });
       } catch (e) {
         failed(ws, req, e);
