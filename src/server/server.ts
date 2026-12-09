@@ -1223,6 +1223,9 @@ export function createServer(opts: ServerOptions): RunningServer {
         case "conv-stop":
           if (!isWindowId(m.windowId) || (m.conversation !== null && !isToken(m.conversation)) || (m.req !== undefined && !isReq(m.req))) return send(ws, { t: "error", message: "invalid conv-stop" });
           return await conv.interrupt(ws, m.req ?? "", m.windowId, m.conversation);
+        case "conv-mode":
+          if (!isReq(m.req) || !isWindowId(m.windowId) || (m.conversation !== null && !isToken(m.conversation))) return send(ws, { t: "error", message: "invalid conv-mode" });
+          return await conv.cycleMode(ws, m.req, m.windowId, m.conversation);
         case "conv-screen":
           if (!isReq(m.req) || !isWindowId(m.windowId)) return send(ws, { t: "error", message: "invalid conv-screen" });
           return await conv.screen(ws, m.req, m.windowId);

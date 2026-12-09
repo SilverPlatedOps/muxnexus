@@ -7,7 +7,7 @@ import type { Card, GenericKey, Live } from "../../shared/conversation";
 import type { ServerMessage } from "../../shared/protocol";
 import { believedState, type Tmux, type WindowAgentInfo } from "../tmux";
 import { adapterFor } from "./adapter";
-import { afterStop, answer, conversationOf, pressKey, screenNow, sendText, stop, stoppedSince, type Attached } from "./actions";
+import { afterStop, answer, claudeMode, conversationOf, cycleMode, pressKey, screenNow, sendText, stop, stoppedSince, type Attached } from "./actions";
 import { paneLines } from "./pane";
 import { changesIn, diffOf } from "./changes";
 import { linksIn, readPage, readSince, searchFile } from "./reader";
@@ -119,7 +119,10 @@ export function createConversationHub({ tmux: given, pollMs = 1000 }: { tmux: Hu
   /** Where the conversation stands (model, context, plan), sent when it changed. */
   async function status(ws: HubSocket, sub: Sub) {
     if (!sub.kind || !sub.path) return;
-    const now = await readStatus(sub.kind, sub.path).catch(() => null);
+    const read = await readStatus(sub.kind, sub.path).catch(() => null);
+    // Claude's permission mode is on its screen alone: read with the transcript, so it is as fresh as the rest.
+    const ansi = read && sub.kind === "claude" && sub.pane ? await tmux.capturePane(sub.pane).catch(() => null) : null;
+    const now = read && ansi !== null ? { ...read, mode: claudeMode(ansi) } : read;
     if (!now || !current(ws, sub)) return;
     const json = JSON.stringify(now);
     if (json === sub.status) return;
@@ -416,6 +419,22 @@ export function createConversationHub({ tmux: given, pollMs = 1000 }: { tmux: Hu
     },
 
     /** Stop: always answered for `req`, so a refusal can be shown. */
+    /** Shift+Tab for the tab's Claude, then where it stands with the mode it moved to. */
+    async cycleMode(ws: HubSocket, req: string, windowId: string, conversation: string | null) {
+      try {
+        const r = await inLane(windowId, () => cycleMode(tmux, windowId, conversation, shownPane(ws, windowId)));
+        send(ws, { t: "conv-result", req, ...r });
+        const sub = subs.get(ws);
+        if (r.ok && sub?.windowId === windowId) {
+          // The footer redraws a moment after the key.
+          await Bun.sleep(250);
+          if (current(ws, sub)) await status(ws, sub);
+        }
+      } catch (e) {
+        failed(ws, req, e);
+      }
+    },
+
     async interrupt(ws: HubSocket, req: string, windowId: string, conversation: string | null) {
       try {
         const r = await inLane(windowId, () => stop(tmux, windowId, conversation));

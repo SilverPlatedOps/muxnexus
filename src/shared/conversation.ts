@@ -111,5 +111,7 @@ export interface ConvStatus {
   window?: number;
   plan?: PlanItem[];
   limits?: ConvLimit[];
+  /** Claude's permission mode, from its screen: `default`, `accept edits`, `plan mode`, `auto mode`… */
+  mode?: string;
 }
 

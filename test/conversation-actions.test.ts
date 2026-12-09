@@ -946,3 +946,25 @@ describe("send with attachments", () => {
     expect(text.writes()).toEqual([["pasteInto", "%1", "hello draft "], ["pasteInto", "%1", "/p/1-a.png"]]);
   }, 15_000);
 });
+
+test("Claude's permission mode is read from its prompt's footer", async () => {
+  const { claudeMode } = await import("../src/server/conversation/actions");
+  const screen = (footer: string) => ["╭───╮", "│ > │", "╰───╯", footer, ""].join("\r\n");
+  expect(claudeMode(screen("  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt"))).toBe("auto mode");
+  expect(claudeMode(screen("  ⏵⏵ accept edits on (shift+tab to cycle)"))).toBe("accept edits");
+  expect(claudeMode(screen("  ⏸ plan mode on (shift+tab to cycle)"))).toBe("plan mode");
+  expect(claudeMode(screen("  ? for shortcuts"))).toBe("default");
+});
+
+test("Shift+Tab goes to Claude's prompt, never to a dialog it would answer, and only for the conversation shown", async () => {
+  const { cycleMode } = await import("../src/server/conversation/actions");
+  const idle = fakeTmux(claudeAgent({ state: "done" }), [raw("claude-idle-empty")]);
+  expect(await cycleMode(idle, "@30", "sess-1")).toEqual({ ok: true });
+  expect(idle.writes()).toEqual([["sendKeys", "%1", ["BTab"]]]);
+  const asking = fakeTmux(claudeAgent({ state: "input" }), [raw("claude-bash-permission")]);
+  expect(await cycleMode(asking, "@30", "sess-1")).toEqual({ ok: false, error: "waiting" });
+  expect(asking.writes()).toEqual([]);
+  const other = fakeTmux(claudeAgent({ state: "done" }), [raw("claude-idle-empty")]);
+  expect(await cycleMode(other, "@30", "sess-2")).toEqual({ ok: false, error: "another-conversation" });
+  expect(other.writes()).toEqual([]);
+});

@@ -290,6 +290,8 @@ export type ClientMessage =
    * with `waiting` while a dialog is up.
    */
   | { t: "conv-stop"; windowId: string; conversation: string | null; req?: string }
+  /** Claude's Shift+Tab: its next permission mode (default, accept edits, plan, auto); answered by `conv-result`. */
+  | { t: "conv-mode"; req: string; windowId: string; conversation: string | null }
   /** What the tab's terminal shows now: answered with `conv-screen-result`. */
   | { t: "conv-screen"; req: string; windowId: string }
   /**

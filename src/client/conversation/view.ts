@@ -294,6 +294,8 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
   info.append(infoBadge, infoText, infoQuota, infoPlan);
   /** As the transcript last said, for the conversation shown; null before its first word. */
   let status: ConvStatus | null = null;
+  /** A Shift+Tab on its way: the button waits for its answer. */
+  let modeReq: string | null = null;
 
   const body = el("div", "conv-body");
   const older = button("conv-older");
@@ -485,7 +487,9 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
       infoBadge.className = `pbadge conv-info-badge${b.slot === null ? "" : ` p${b.slot}`}`;
       infoBadge.textContent = b.initial;
     }
-    infoText.textContent = words;
+    // A mode that changes what Claude does unasked is worth the strip's room; the usual one isn't.
+    const mode = status?.mode && status.mode !== "default" && status.mode !== "auto mode" ? status.mode.replace(/ mode$/, "") : "";
+    infoText.textContent = [words, mode].filter(Boolean).join(" · ");
     infoText.hidden = !words;
     infoQuota.textContent = quota?.text ?? "";
     infoQuota.className = `conv-info-quota${quota ? ` ${trafficLight(quota.percent)}` : ""}`;
@@ -515,6 +519,20 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
         v.push(choices("Effort", EFFORTS.map((e) => ({ label: e, on: s.effort === e, text: `/effort ${e}` }))));
       }
       parts.push(row("Model", ...v));
+    }
+    if (s.mode) {
+      const next = button("conv-choice", "Next mode");
+      next.title = "Shift+Tab: default → accept edits → plan → auto";
+      next.disabled = asked() || modeReq !== null;
+      next.onclick = () => {
+        if (!windowId || modeReq) return;
+        modeReq = `mode-${++seq}`;
+        deps.send({ t: "conv-mode", req: modeReq, windowId, conversation });
+        paintStatus();
+      };
+      const box = el("div", "conv-choices");
+      box.append(next);
+      parts.push(row("Mode", s.mode, el("div", "conv-status-dim", "what Claude may do without asking"), box));
     }
     if (s.context !== undefined) {
       const of = s.window ? ` of ${s.window.toLocaleString()} (${Math.round((s.context / s.window) * 100)}%)` : "";
@@ -1539,6 +1557,7 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
       confirming = false;
       // The new conversation's status follows its `conv`.
       status = null;
+      modeReq = null;
       resetSheet();
       waiting.reset();
       card = null;
@@ -1641,6 +1660,12 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
   }
 
   function result(m: Extract<ServerMessage, { t: "conv-result" }>) {
+    if (m.req === modeReq) {
+      modeReq = null;
+      if (!m.ok) deps.toast(m.error ? CONV_ERROR[m.error] : "Couldn't change the mode");
+      if (!sheet.hidden && !statusPane.hidden) paintStatus();
+      return;
+    }
     const went = filesSent.get(m.req);
     if (went) {
       filesSent.delete(m.req);
@@ -1769,6 +1794,7 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
       agent = undefined;
       conversation = null;
       status = null;
+      modeReq = null;
       fresh = false;
       items = [];
       orphans = [];
@@ -1814,6 +1840,7 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
       agent = undefined;
       conversation = null;
       status = null;
+      modeReq = null;
       paintInfo();
       fresh = false;
       items = [];

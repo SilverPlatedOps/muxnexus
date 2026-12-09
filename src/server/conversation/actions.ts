@@ -329,6 +329,30 @@ export function stoppedSince(windowId: string, info: WindowAgentInfo): boolean {
  * too, unless a Stop already ended that turn (`afterStop`). Nothing to stop,
  * or a stop just sent, is ok.
  */
+/**
+ * Claude's permission mode as its prompt's footer names it (`⏵⏵ auto mode on`, `⏸ plan mode on`): `auto mode`,
+ * `accept edits`, `plan mode`, `bypass permissions`; "default" when the footer names none.
+ */
+export function claudeMode(ansi: string): string {
+  const rows = paneLines(ansi).map((l) => l.text).slice(-8).reverse();
+  for (const t of rows) {
+    const m = /(?:⏵⏵|⏸)\s+(.+?)\s+on\b/u.exec(t);
+    if (m) return m[1]!.trim();
+  }
+  return "default";
+}
+
+/** Claude's Shift+Tab: the next permission mode, with no dialog up (the key would answer it). */
+export async function cycleMode(
+  tmux: Pick<Tmux, "agentOfWindow" | "snapshot" | "pasteInto" | "sendKeys">, windowId: string, conversation: string | null, pane: string | null = null,
+): Promise<{ ok: true } | Refusal> {
+  const info = await tmux.agentOfWindow(windowId);
+  if (!info || info.kind !== "claude") return refuse("no-agent");
+  if (!boundTo(info, conversation, pane)) return refuse("another-conversation");
+  const r = await guarded(tmux, bound(windowId, info), onPane(info.kind, (x) => (x.dialog || x.unrecognised ? "waiting" : { write: { keys: ["BTab"] } })));
+  return r.ok ? { ok: true } : r;
+}
+
 export async function stop(
   tmux: Pick<Tmux, "agentOfWindow" | "snapshot" | "pasteInto" | "sendKeys">, windowId: string, conversation: string | null,
 ): Promise<{ ok: true } | Refusal> {
