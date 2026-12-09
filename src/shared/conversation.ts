@@ -91,3 +91,25 @@ export interface ChangedFile {
   binary: boolean;
 }
 export type ChangesError = "no-folder" | "not-git" | "git" | "gone";
+
+/** One entry of the agent's own to-do list (Claude's tasks or TodoWrite, Codex's update_plan). */
+export interface PlanItem { text: string; status: "pending" | "in_progress" | "completed" }
+
+/** A quota the agent's own transcript reports (Codex's rate limits): how much of a window is spent. */
+export interface ConvLimit { minutes: number; used: number; resetsAt?: number }
+
+/**
+ * What the conversation runs on and where it stands, as its transcript last said: the model and effort that ran
+ * (never what was asked for), how much of the model's window the last request filled, and the agent's plan.
+ */
+export interface ConvStatus {
+  model?: string;
+  effort?: string;
+  /** Tokens the last request sent, the conversation's size as the model saw it. */
+  context?: number;
+  /** The model's window in tokens, where the transcript says (Codex). */
+  window?: number;
+  plan?: PlanItem[];
+  limits?: ConvLimit[];
+}
+

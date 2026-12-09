@@ -17,7 +17,7 @@ import { createNotes } from "./notes";
 import { makeResizable, makeSplit } from "./resize";
 import { crumb, tabLabel } from "./labels";
 import { applyPendingOrder, orderSatisfied } from "./reorder";
-import { badgedLabels, renderUsage } from "./usage";
+import { badgedLabels, renderUsage, summaryWindow } from "./usage";
 import { followWorkspaces, memoryShown, offersViewSwitch, openDisplay, setWorkspaceView, workspaceView, type DeviceView, type DisplayHandle } from "./display";
 import { conversationWindow, TERMINAL_MESSAGES, withLocalActive } from "./conversation/model";
 import { createConversationView } from "./conversation/view";
@@ -117,6 +117,11 @@ const convView = convMode
     },
     openNote: (id) => tabsOpenNote(id),
     profiles: () => badgedLabels(usageSources),
+    quota: (profile) => {
+      const source = usageSources.find((u) => u.provider === "claude" && u.label === profile);
+      return source ? summaryWindow(source.windows) : undefined;
+    },
+    changeAccount: (id) => { if (current) changeAccount(current, id); },
   })
   : null;
 /** Made last, once the connection and the panes it uses exist; everything before it asks with `?.`. */

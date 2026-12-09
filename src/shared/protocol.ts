@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Aditya Wirya Darma. Additional terms: see NOTICE.
 
 import type { AgentKind, Chat, ChatMode, ChatNotes, ChatSearchHit, ChatSummary } from "./chat";
-import type { Card, ChangedFile, ChangesError, ConvError, ConvItem, GenericKey, Live, StepResult } from "./conversation";
+import type { Card, ChangedFile, ChangesError, ConvError, ConvItem, ConvStatus, GenericKey, Live, StepResult } from "./conversation";
 
 export interface WindowInfo {
   /**
@@ -618,6 +618,8 @@ export type ServerMessage =
    * nothing the list hasn't got already. `live` null: nothing to show (it stopped, or its screen can't be read).
    */
   | { t: "conv-live"; windowId: string; conversation: string | null; live: Live | null }
+  /** Where the open conversation stands (model, effort, context, plan), sent on open and whenever it changed. */
+  | { t: "conv-status"; windowId: string; conversation: string | null; status: ConvStatus }
   /** Search hits in `conversation`, the one searched (as for `conv-page`). */
   | { t: "conv-search-result"; req: string; windowId: string; conversation: string | null; hits: { id: string; offset: number; snippet: string }[]; next?: number }
   /** Every URL in `conversation` once, pull requests first. */

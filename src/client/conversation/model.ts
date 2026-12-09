@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Aditya Wirya Darma. Additional terms: see NOTICE.
 
-import type { Card, CardOption, ConvError, ConvItem, Live, StepResult } from "../../shared/conversation";
+import type { Card, CardOption, ConvError, ConvItem, ConvLimit, ConvStatus, Live, PlanItem, StepResult } from "../../shared/conversation";
 import type { ClientMessage, SessionInfo, WindowInfo } from "../../shared/protocol";
 import { formatElapsed } from "../agent";
 import { toolName } from "../../shared/steps";
@@ -476,3 +476,48 @@ export function linkRows(links: { url: string; pr: boolean }[]): { url: string; 
     return { url, label: label.length > LINK_LABEL ? `${label.slice(0, LINK_LABEL - 1)}…` : label, pr };
   });
 }
+
+// ---- where the conversation stands ----
+
+/** A model's id as it is called: `claude-opus-5-5` → `Opus 5.5`, `gpt-6.2-sol` → `GPT-6.2 Sol`; any other as it came. */
+export function modelName(id: string): string {
+  const claude = /^claude-([a-z]+)-(\d+)-(\d+)/.exec(id);
+  if (claude) return `${claude[1]![0]!.toUpperCase()}${claude[1]!.slice(1)} ${claude[2]}.${claude[3]}`;
+  const gpt = /^gpt-([\d.]+)(?:-(.+))?$/.exec(id);
+  if (gpt) return `GPT-${gpt[1]}${gpt[2] ? ` ${gpt[2].split("-").map((w) => w[0]!.toUpperCase() + w.slice(1)).join(" ")}` : ""}`;
+  return id;
+}
+
+/** A count of tokens as it reads at a glance: `950`, `24k`, `244k`, `1.2M`. */
+export function tokenCount(n: number): string {
+  if (n < 1000) return String(n);
+  if (n < 1_000_000) return `${Math.round(n / 1000)}k`;
+  return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+}
+
+/** The strip's words for the model, effort and context: `Opus 5.5 · xhigh · 244k`, `GPT-6.2 Sol · max · 39% full`. */
+export function statusLine(s: ConvStatus): string {
+  const context = s.context === undefined ? "" : s.window ? `${Math.round((s.context / s.window) * 100)}% full` : tokenCount(s.context);
+  return [s.model ? modelName(s.model) : "", s.effort ?? "", context].filter(Boolean).join(" · ");
+}
+
+/** A quota window's length as people say it: 300 minutes is `5h`, 10080 is `week`. */
+export function limitName(minutes: number): string {
+  if (minutes === 10080) return "week";
+  if (minutes % 1440 === 0) return `${minutes / 1440}d`;
+  if (minutes % 60 === 0) return `${minutes / 60}h`;
+  return `${minutes}m`;
+}
+
+/** The fullest of the agent's own quotas (Codex reports them in its transcript). */
+export function fullestLimit(limits: readonly ConvLimit[] | undefined): ConvLimit | undefined {
+  return limits?.length ? [...limits].sort((a, b) => b.used - a.used)[0] : undefined;
+}
+
+/** How far along a plan is, and what it is on: the item in progress, else the next one waiting. */
+export function planLine(plan: readonly PlanItem[]): { done: number; total: number; now: string | null } {
+  const done = plan.filter((p) => p.status === "completed").length;
+  const now = plan.find((p) => p.status === "in_progress") ?? plan.find((p) => p.status === "pending");
+  return { done, total: plan.length, now: now?.text ?? null };
+}
+

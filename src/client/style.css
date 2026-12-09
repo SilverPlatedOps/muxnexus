@@ -2478,6 +2478,33 @@ select.na-input:disabled { color: var(--dim); }
 }
 #tabs:not([hidden]) + #conv { border-top-color: transparent; border-top-left-radius: 0; border-top-right-radius: 0; }
 
+/* Where the conversation stands, one line under the title: model · effort · context, quota, plan. */
+.conv-info {
+  flex: none; display: flex; align-items: center; gap: 8px; width: 100%; min-height: 30px; padding: 0 14px;
+  border: 0; border-bottom: 1px solid var(--line-soft); background: none; color: var(--muted); font: 11.5px var(--mono);
+  text-align: left; cursor: pointer;
+}
+.conv-info[hidden] { display: none; }
+.conv-info > [hidden] { display: none; }
+.conv-info-text, .conv-info-quota { flex: none; white-space: nowrap; }
+/* The account's badge: the desk's header shows it already; a phone's folds that header away. */
+@media (min-width: 721px) { .conv-info-badge { display: none; } }
+.conv-info-quota.warning { color: var(--yellow); }
+.conv-info-quota.critical { color: var(--red); }
+.conv-info-plan { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; color: var(--fg); }
+.conv-info-plan::before { content: "☰ "; color: var(--dim); }
+.conv-status-row { display: grid; grid-template-columns: 72px 1fr; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line-soft); }
+.conv-status-label { color: var(--muted); font-size: 12px; }
+.conv-status-value { min-width: 0; overflow-wrap: anywhere; }
+.conv-status-dim { color: var(--dim); font-size: 11.5px; }
+.conv-status-move { margin-top: 8px; }
+.conv-plan { margin: 8px 0 0; padding: 0; list-style: none; }
+.conv-plan-item { display: flex; gap: 8px; padding: 4px 0; }
+.conv-plan-mark { flex: none; width: 14px; text-align: center; color: var(--dim); }
+.conv-plan-item.completed .conv-plan-text { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--dim); }
+.conv-plan-item.completed .conv-plan-mark { color: var(--green); }
+.conv-plan-item.in_progress .conv-plan-mark { color: var(--yellow); }
+.conv-plan-item.in_progress .conv-plan-text { color: var(--fg-strong); }
 .conv-head { flex: none; display: flex; align-items: center; gap: 6px; min-height: 52px; padding: 4px 4px 4px 14px; border-bottom: 1px solid var(--line-soft); }
 .conv-state { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; font-size: 12px; }
 .conv-state-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
@@ -2815,6 +2842,7 @@ body.conv-mode { height: var(--app-height, 100%); }
 @media (max-width: 720px) {
   body.conv-mode #topbar { gap: 4px; padding-right: 10px; }
   body.conv-mode .conv-head, body.conv-mode #note-btn { display: none; }
+  .conv-info { padding: 0 10px; }
   body.conv-mode #top-next { display: flex; margin-left: auto; }
   .conv-body { padding: 8px 10px 12px; }
   .conv-slot { padding-left: 8px; padding-right: 8px; }

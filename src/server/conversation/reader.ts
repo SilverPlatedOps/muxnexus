@@ -37,7 +37,7 @@ interface Line {
 }
 
 /** Lines of the file before byte `end`, newest first, reading `chunk` bytes at a time. */
-async function* linesBack(fh: FileHandle, end: number, chunk: number, counter: { n: number }): AsyncGenerator<Line> {
+export async function* linesBack(fh: FileHandle, end: number, chunk: number, counter: { n: number }): AsyncGenerator<Line> {
   let pos = end;
   let carry: Buffer = Buffer.alloc(0);
   let first = true;

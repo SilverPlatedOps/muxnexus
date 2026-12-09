@@ -11,6 +11,7 @@ import { afterStop, answer, conversationOf, pressKey, screenNow, sendText, stop,
 import { paneLines } from "./pane";
 import { changesIn, diffOf } from "./changes";
 import { linksIn, readPage, readSince, searchFile } from "./reader";
+import { createStatusReader } from "./status";
 
 /**
  * The conversation view's live side. A socket has at most one tab's
@@ -50,6 +51,8 @@ interface Sub {
   told: string | null;
   /** A read for it is under way: the timer skips it rather than read twice. */
   busy: boolean;
+  /** The last `conv-status` sent, as JSON; null before any. */
+  status: string | null;
 }
 
 /** A row's timer, which the agent redraws each second: `Running the tests · 15s`, `$ make (15s · 15 lines)`. */
@@ -112,6 +115,17 @@ export function createConversationHub({ tmux: given, pollMs = 1000 }: { tmux: Hu
   const send = (ws: HubSocket, m: ServerMessage) => {
     if (ws.readyState === OPEN) ws.sendText(JSON.stringify(m));
   };
+  const readStatus = createStatusReader();
+  /** Where the conversation stands (model, context, plan), sent when it changed. */
+  async function status(ws: HubSocket, sub: Sub) {
+    if (!sub.kind || !sub.path) return;
+    const now = await readStatus(sub.kind, sub.path).catch(() => null);
+    if (!now || !current(ws, sub)) return;
+    const json = JSON.stringify(now);
+    if (json === sub.status) return;
+    sub.status = json;
+    send(ws, { t: "conv-status", windowId: sub.windowId, conversation: sub.conversation, status: now });
+  }
   /** Still the socket's open conversation: a newer open or a close makes a read in flight moot. */
   const current = (ws: HubSocket, sub: Sub) => subs.get(ws) === sub;
 
@@ -135,7 +149,7 @@ export function createConversationHub({ tmux: given, pollMs = 1000 }: { tmux: Hu
     // The last page, never a read from 0 forward: a file can be tens of megabytes.
     const page = kind && path ? await readPage(kind, path, {}).catch(() => null) : null;
     if (!current(ws, sub) || (retry && !page)) return;
-    Object.assign(sub, { kind, conversation: info ? conversationOf(info) : null, pane: info?.paneId ?? null, path, end: page?.end ?? null, card: null, live: null, told: null });
+    Object.assign(sub, { kind, conversation: info ? conversationOf(info) : null, pane: info?.paneId ?? null, path, end: page?.end ?? null, card: null, live: null, told: null, status: null });
     send(ws, {
       t: "conv", windowId: sub.windowId, agent: sub.kind, conversation: sub.conversation, ...(info?.fresh ? { fresh: true } : {}),
       items: page?.items ?? [], start: page?.start ?? 0, end: page?.end ?? 0,
@@ -258,6 +272,7 @@ export function createConversationHub({ tmux: given, pollMs = 1000 }: { tmux: Hu
       let news = true;
       if (sameTab(sub, info)) news = await appended(ws, sub, info);
       else await load(ws, sub, info);
+      if (news && current(ws, sub)) await status(ws, sub);
       if (current(ws, sub)) await card(ws, sub, info, news);
     } catch {
       // A file or pane that vanished mid-read: the next tick reads again.
@@ -310,7 +325,7 @@ export function createConversationHub({ tmux: given, pollMs = 1000 }: { tmux: Hu
   return {
     /** Shows `windowId`'s conversation on `ws`, in place of any other, then keeps it current. */
     async open(ws: HubSocket, windowId: string) {
-      const sub: Sub = { windowId, kind: null, conversation: null, pane: null, path: null, end: null, card: null, live: null, told: null, busy: true };
+      const sub: Sub = { windowId, kind: null, conversation: null, pane: null, path: null, end: null, card: null, live: null, told: null, busy: true, status: null };
       subs.set(ws, sub);
       sync();
       try {
@@ -318,6 +333,7 @@ export function createConversationHub({ tmux: given, pollMs = 1000 }: { tmux: Hu
         if (!current(ws, sub)) return;
         await load(ws, sub, info);
         if (current(ws, sub)) await card(ws, sub, info, true);
+        if (current(ws, sub)) await status(ws, sub);
       } finally {
         sub.busy = false;
       }

@@ -2,8 +2,8 @@
 // Copyright (C) 2026 Aditya Wirya Darma. Additional terms: see NOTICE.
 
 import { SEARCH_LIMITS, type AgentKind } from "../../shared/chat";
-import type { Card, ConvItem, Live, StepResult } from "../../shared/conversation";
-import type { AgentInfo, ClientMessage, ServerMessage, SessionInfo, WindowInfo } from "../../shared/protocol";
+import type { Card, ConvItem, ConvStatus, Live, StepResult } from "../../shared/conversation";
+import type { AgentInfo, ClientMessage, ServerMessage, SessionInfo, UsageWindow, WindowInfo } from "../../shared/protocol";
 import { formatElapsed, GLYPH, GLYPH_TITLE, needsYouCount, nextAttention, profileBadge, windowGlyph } from "../agent";
 import { workingDots } from "../chat/activity";
 import { renderMarkdown } from "../chat/markdown";
@@ -19,9 +19,11 @@ import { createChanges } from "./changes";
 import { isImagePath, keepAttachments, keptAttachments, linkedPath, MAX_ATTACHMENTS, sentFiles, thumbnails, uploadFile, type Attachment } from "./attach";
 import { SAFE_LINK } from "../live-markdown";
 import { editOf, type Edit } from "../../shared/steps";
+import { formatReset, kindLabel, trafficLight } from "../usage";
 import {
   clipAround, composedAs, type Composed, CONV_ERROR, foldSteps, hitShown, linkRows, mergeItems, pageFor, readForShown, runLine, sendAs, type Step, stepLine, stuckToBottom, writtenElsewhere,
   expireOutgoing, liveLine, type Outgoing, outgoingTag, outgoingText, shownInput, unsettled, unsettledOnLoad,
+  fullestLimit, limitName, modelName, planLine, statusLine,
 } from "./model";
 
 /**
@@ -43,6 +45,10 @@ export interface ConversationDeps {
   openNote(windowId: string): void;
   /** The accounts in the quota panel's order, which picks each account badge's colour (as the tabs get them). */
   profiles(): string[];
+  /** The quota window that speaks for an account (the quota panel's summary), if it is known. */
+  quota?(profile: string): UsageWindow | undefined;
+  /** The "Move to…" picker for a tab: carry its conversation to another account. */
+  changeAccount?(windowId: string): void;
 }
 
 export interface ConversationView {
@@ -254,6 +260,17 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
   menuBtn.title = "Screen, Links, Search, Note";
   head.append(state, nextBtn, menuBtn);
 
+  /** Where the conversation stands, in a line under the title: model, effort, context, quota, plan. Tapped, the whole. */
+  const info = button("conv-info");
+  info.hidden = true;
+  const infoBadge = el("span", "pbadge conv-info-badge");
+  const infoText = el("span", "conv-info-text");
+  const infoQuota = el("span", "conv-info-quota");
+  const infoPlan = el("span", "conv-info-plan");
+  info.append(infoBadge, infoText, infoQuota, infoPlan);
+  /** As the transcript last said, for the conversation shown; null before its first word. */
+  let status: ConvStatus | null = null;
+
   const body = el("div", "conv-body");
   const older = button("conv-older");
   const list = el("div", "conv-list");
@@ -290,7 +307,8 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
   const searchPane = el("div", "conv-sheet-pane");
   const sheetBody = el("div", "conv-sheet-body");
   const changes = createChanges({ send: (m) => deps.send(m), windowId: () => windowId });
-  sheetBody.append(linksPane, searchPane, changes.pane);
+  const statusPane = el("div", "conv-sheet-pane conv-status");
+  sheetBody.append(linksPane, searchPane, changes.pane, statusPane);
   sheet.append(sheetBar, sheetBody);
   const main = el("div", "conv-main");
   main.append(body, newBtn, backBtn, screenView.el, sheet);
@@ -333,7 +351,7 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
   const tray = el("div", "conv-tray");
   tray.hidden = true;
   slot.append(draftEl, boundEl, waiting.el, tray, compose);
-  host.replaceChildren(head, main, slot);
+  host.replaceChildren(head, info, main, slot);
 
   // ---- the header ----
   const shownSession = (): SessionInfo | undefined =>
@@ -341,6 +359,7 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
   const shownWindow = (): WindowInfo | undefined => shownSession()?.windows.find((w) => w.id === windowId);
 
   function paintHead() {
+    paintInfo();
     const w = shownWindow();
     const g = w ? windowGlyph(w) : "none";
     stateGlyph.className = `glyph ${g}`;
@@ -407,8 +426,92 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
     linksPane.hidden = pane !== linksPane;
     searchPane.hidden = pane !== searchPane;
     changes.pane.hidden = pane !== changes.pane;
+    statusPane.hidden = pane !== statusPane;
     sheet.hidden = false;
   }
+
+  // ---- where the conversation stands ----
+  /** The quota that speaks for this agent: Codex's own, as its transcript reports it, else its account's. */
+  function quotaNow(): { text: string; percent: number; resets: string; of: string } | null {
+    const own = fullestLimit(status?.limits);
+    if (own) {
+      return { text: `${limitName(own.minutes)} ${Math.round(own.used)}%`, percent: own.used, of: "Codex", resets: own.resetsAt ? formatReset(new Date(own.resetsAt * 1000).toISOString(), Date.now()) : "" };
+    }
+    const profile = shownWindow()?.agent?.profile;
+    const w = profile ? deps.quota?.(profile) : undefined;
+    return w && profile ? { text: `${kindLabel(w.kind)} ${Math.round(w.percent)}%`, percent: w.percent, of: profile, resets: formatReset(w.resetsAt, Date.now()) } : null;
+  }
+
+  function paintInfo() {
+    const words = status ? statusLine(status) : "";
+    const plan = status?.plan?.length ? planLine(status.plan) : null;
+    const quota = agent ? quotaNow() : null;
+    info.hidden = !windowId || !agent || (!words && !plan && !quota);
+    if (info.hidden) return;
+    const profile = shownWindow()?.agent?.profile;
+    infoBadge.hidden = !profile;
+    if (profile) {
+      const b = profileBadge(profile, deps.profiles());
+      infoBadge.className = `pbadge conv-info-badge${b.slot === null ? "" : ` p${b.slot}`}`;
+      infoBadge.textContent = b.initial;
+    }
+    infoText.textContent = words;
+    infoText.hidden = !words;
+    infoQuota.textContent = quota?.text ?? "";
+    infoQuota.className = `conv-info-quota${quota ? ` ${trafficLight(quota.percent)}` : ""}`;
+    infoQuota.hidden = !quota;
+    infoPlan.textContent = plan ? `${plan.done}/${plan.total}${plan.now ? ` · ${plan.now}` : ""}` : "";
+    infoPlan.hidden = !plan;
+    info.setAttribute("aria-label", ["Status", words, quota?.text, plan ? `plan ${plan.done} of ${plan.total} done` : ""].filter(Boolean).join(", "));
+    if (!sheet.hidden && !statusPane.hidden) paintStatus();
+  }
+
+  const MARK: Record<string, string> = { completed: "✓", in_progress: "◐", pending: "○" };
+  function paintStatus() {
+    const row = (label: string, ...value: (string | Node)[]) => {
+      const r = el("div", "conv-status-row");
+      const v = el("div", "conv-status-value");
+      v.append(...value);
+      r.append(el("div", "conv-status-label", label), v);
+      return r;
+    };
+    const parts: HTMLElement[] = [];
+    const s = status ?? {};
+    if (s.model) parts.push(row("Model", `${modelName(s.model)}${s.effort ? ` · ${s.effort} effort` : ""}`, el("div", "conv-status-dim", s.model)));
+    if (s.context !== undefined) {
+      const of = s.window ? ` of ${s.window.toLocaleString()} (${Math.round((s.context / s.window) * 100)}%)` : "";
+      parts.push(row("Context", `${s.context.toLocaleString()} tokens${of}`, el("div", "conv-status-dim", "what the last request sent the model")));
+    }
+    const quota = quotaNow();
+    if (quota) {
+      const v: (string | Node)[] = [`${quota.of} · ${quota.text} used`];
+      if (quota.resets) v.push(el("div", "conv-status-dim", `resets ${quota.resets}`));
+      const id = windowId;
+      if (deps.changeAccount && id && agent === "claude" && shownWindow()?.conversation) {
+        const move = button("conv-sheet-btn conv-status-move", "Move to another account…");
+        move.onclick = () => deps.changeAccount?.(id);
+        v.push(move);
+      }
+      parts.push(row("Quota", ...v));
+    }
+    if (s.plan?.length) {
+      const p = planLine(s.plan);
+      const list = el("ol", "conv-plan");
+      for (const item of s.plan) {
+        const li = el("li", `conv-plan-item ${item.status}`);
+        li.append(el("span", "conv-plan-mark", MARK[item.status] ?? "○"), el("span", "conv-plan-text", item.text));
+        list.append(li);
+      }
+      parts.push(row("Plan", `${p.done} of ${p.total} done`, list));
+    }
+    statusPane.replaceChildren(...(parts.length ? parts : [sheetNote("Nothing read yet")]));
+  }
+
+  info.onclick = () => {
+    if (!windowId) return;
+    openSheet("Status", statusPane);
+    paintStatus();
+  };
   const closeSheet = () => { sheet.hidden = true; };
   sheetClose.onclick = closeSheet;
 
@@ -1189,6 +1292,8 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
     // (with its field and armed state) are not this one's: the new conversation's card follows.
     if (m.conversation !== conversation) {
       confirming = false;
+      // The new conversation's status follows its `conv`.
+      status = null;
       resetSheet();
       waiting.reset();
       card = null;
@@ -1360,6 +1465,12 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
           if (stuck && !detached) toEnd();
         }
         return true;
+      case "conv-status":
+        if (readForShown(m, { windowId, conversation })) {
+          status = m.status;
+          paintInfo();
+        }
+        return true;
       case "conv-live":
         // As for a card: one read for a conversation no longer shown is dropped.
         if (readForShown(m, { windowId, conversation })) {
@@ -1412,6 +1523,7 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
       windowId = nextWindow;
       agent = undefined;
       conversation = null;
+      status = null;
       fresh = false;
       items = [];
       orphans = [];
@@ -1456,6 +1568,8 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
       session = windowId = null;
       agent = undefined;
       conversation = null;
+      status = null;
+      paintInfo();
       fresh = false;
       items = [];
       orphans = [];
