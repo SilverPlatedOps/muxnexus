@@ -969,11 +969,18 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
   // The keyboard coming up (or a turn of the phone) changes what is visible: the cap with it.
   window.visualViewport?.addEventListener("resize", () => { if (input.value) grow(); });
 
-  /** Forget the send in flight: answered, given up, or for a tab no longer shown. */
-  function dropPending() {
-    if (pending) clearTimeout(pending.timer);
+  /**
+   * Forget the send in flight: answered, given up, or for a tab no longer shown. Unless `answered`, its give-up
+   * still runs: a bubble whose answer never comes (the socket went while it was on its way) is not left
+   * "Sending…" for good, but handed back to its tab's box.
+   */
+  function dropPending(answered = false) {
+    if (pending && answered) clearTimeout(pending.timer);
     pending = null;
   }
+
+  /** Whether message `req` still waits for the server's answer, in whichever tab it was sent from. */
+  const stillSending = (req: string) => [...outgoingIn.values()].some((outs) => outs.some((o) => o.req === req && o.state === "sending"));
 
   /**
    * Send pressed: the words go to the conversation they were written for. Written for the one before (the tab
@@ -1016,10 +1023,10 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
     const req = `send-${++seq}`;
     const tab = windowId;
     const timer = setTimeout(() => {
-      if (pending?.req !== req) return;
-      pending = null;
+      if (pending?.req === req) pending = null;
       // No answer: nothing says the words went in, so they are back in the box, as they were before this was a bubble.
-      if (handBack(req)) gaveUp.set(req, { tab, text });
+      // Answered meanwhile (after the phone moved to another tab), its bubble was settled then.
+      if (stillSending(req) && handBack(req)) gaveUp.set(req, { tab, text });
       paintSlot();
     }, SEND_GIVE_UP_MS + files.filter((f) => f.image).length * SEND_PER_IMAGE_MS);
     pending = { req, text, to, timer };
@@ -1279,7 +1286,7 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
     const back = m.ok ? (markSent(m.req), false) : handBack(m.req);
     if (pending && m.req === pending.req) {
       const sent = pending;
-      dropPending();
+      dropPending(true);
       if (m.ok) {
         // The box was emptied when the bubble went up.
       } else if (m.draft !== undefined) showDraft(m.draft, sent.text, sent.to, m.draftFingerprint ?? "unknown");
