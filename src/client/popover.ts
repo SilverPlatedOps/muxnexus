@@ -15,13 +15,35 @@ export type Anchor = HTMLElement | { x: number; y: number };
 interface Box { x: number; y: number; w: number; h: number }
 const MARGIN = 8;
 
-/** Below the anchor's left edge; above it when there's no room below; always on screen. */
-export function placeMenu(anchor: Box, size: { w: number; h: number }, view: { w: number; h: number }): { x: number; y: number } {
+/** What the screen's edges cover: a phone's status bar, notch and home indicator, over a page on its home screen. */
+export interface Insets { top: number; right: number; bottom: number; left: number }
+const NO_INSETS: Insets = { top: 0, right: 0, bottom: 0, left: 0 };
+
+/**
+ * Below the anchor's left edge; above it when there's no room below; always on screen, clear of `safe` (a menu
+ * taller than the room above its button starts under the status bar, where its first rows can't be reached).
+ */
+export function placeMenu(anchor: Box, size: { w: number; h: number }, view: { w: number; h: number }, safe: Insets = NO_INSETS): { x: number; y: number } {
+  const right = view.w - safe.right - MARGIN;
+  const bottom = view.h - safe.bottom - MARGIN;
   let x = anchor.x;
-  if (x + size.w > view.w - MARGIN) x = view.w - MARGIN - size.w;
+  if (x + size.w > right) x = right - size.w;
   let y = anchor.y + anchor.h;
-  if (y + size.h > view.h - MARGIN) y = anchor.y - size.h;
-  return { x: Math.max(MARGIN, x), y: Math.max(MARGIN, y) };
+  if (y + size.h > bottom) y = anchor.y - size.h;
+  return { x: Math.max(safe.left + MARGIN, x), y: Math.max(safe.top + MARGIN, y) };
+}
+
+/** The page's `--safe-*` sizes in pixels, as style.css has them from the browser's safe-area insets. */
+function safeInsets(): Insets {
+  const probe = document.createElement("div");
+  probe.style.cssText = "position:fixed;visibility:hidden;pointer-events:none;top:0;left:0;"
+    + "padding:var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left)";
+  document.body.append(probe);
+  const s = getComputedStyle(probe);
+  const px = (v: string) => parseFloat(v) || 0;
+  const insets = { top: px(s.paddingTop), right: px(s.paddingRight), bottom: px(s.paddingBottom), left: px(s.paddingLeft) };
+  probe.remove();
+  return insets;
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
@@ -127,8 +149,11 @@ export function openMenu(at: Anchor, menu: Menu, pick: Pick): () => void {
   });
 
   document.body.append(box);
+  // No taller than the room between the status bar and the home indicator: what is more scrolls inside it.
+  const safe = safeInsets();
+  box.style.maxHeight = `${Math.max(120, innerHeight - safe.top - safe.bottom - 2 * MARGIN)}px`;
   const r = at instanceof HTMLElement ? at.getBoundingClientRect() : { x: at.x, y: at.y, width: 0, height: 0 };
-  const p = placeMenu({ x: r.x, y: r.y, w: r.width, h: r.height }, { w: box.offsetWidth, h: box.offsetHeight }, { w: innerWidth, h: innerHeight });
+  const p = placeMenu({ x: r.x, y: r.y, w: r.width, h: r.height }, { w: box.offsetWidth, h: box.offsetHeight }, { w: innerWidth, h: innerHeight }, safe);
   box.style.left = `${p.x}px`;
   box.style.top = `${p.y}px`;
   // The button it hangs from looks pressed; a right-click has no button.
