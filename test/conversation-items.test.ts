@@ -82,6 +82,24 @@ test("codex: user, assistant, exec calls and aborts", () => {
   expect(one("codex", codex[7])).toMatchObject([{ kind: "notice", text: "Interrupted" }]);
 });
 
+test("codex: a step failed when its script threw or its one command exited non-zero", async () => {
+  const { codexOk } = await import("../src/server/conversation/codex");
+  const ran = (o: object) => `Script completed\nWall time 0.4 seconds\nOutput:\n${JSON.stringify(o)}`;
+  expect(codexOk(ran({ chunk_id: "a", wall_time_seconds: 0.1, exit_code: 0, output: "ok" }))).toBe(true);
+  expect(codexOk(ran({ chunk_id: "a", wall_time_seconds: 0.1, exit_code: 1, output: "FAIL" }))).toBe(false);
+  expect(codexOk("Script failed\nWall time 0.0 seconds\nOutput:\n\nScript error:\nSyntaxError: Unexpected token '{'")).toBe(false);
+  // Several commands, one line each: nothing plain about the whole.
+  expect(codexOk(`Script completed\nWall time 1 seconds\nOutput:\n${JSON.stringify({ i: 0, value: { exit_code: 1 } })}\n${JSON.stringify({ i: 1, value: { exit_code: 0 } })}`)).toBe(true);
+  expect(codexOk("Script running with cell ID 27\nWall time 1.0 seconds\nOutput:\n")).toBe(true);
+  expect(codexOk("Chunk ID: 9f\nWall time: 0.1 seconds\nProcess exited with code 2\nOutput:\nnope")).toBe(false);
+  expect(codexOk("Process exited with code 0\nOutput:\nfine")).toBe(true);
+  expect(codexOk("Exit code: 1\nWall time: 0.2 seconds\nOutput:\nx")).toBe(false);
+  expect(codexOk(JSON.stringify({ output: "x", metadata: { exit_code: 127, duration_seconds: 0.1 } }))).toBe(false);
+  expect(codexOk("aborted by user after 3s")).toBe(false);
+  // A command's own output that merely says so is not a failure.
+  expect(codexOk("Script completed\nOutput:\nthe log says: Process exited with code 1")).toBe(true);
+});
+
 test("codex: the instructions and notes it injects are never the user's; a room's message is a peer's", () => {
   const user = (text: string) => ({ timestamp: "2026-01-01T10:00:09.000Z", type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text }] } });
   expect(one("codex", user("# AGENTS.md instructions for /work\n\n<INSTRUCTIONS>\nbe brief\n</INSTRUCTIONS>"))).toEqual([]);

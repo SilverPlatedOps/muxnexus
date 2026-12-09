@@ -46,6 +46,27 @@ function call(p: any, at: string): Out {
   return [{ id, kind: "step", at, tool, summary, input }];
 }
 
+/**
+ * Whether a tool's output says it went wrong: stopped by the user, a script that threw, or a command that exited
+ * non-zero. Codex's code-mode `exec` prints `Script completed|failed`, then, for a script that ran one command,
+ * that command's own result as JSON (`{"exit_code":1,…}`); a script of several prints one line each, which say
+ * nothing as plain about the whole, so those count as done. The plain `exec_command` result starts
+ * `Process exited with code 1` (maybe after a `Chunk ID:` and a `Wall time:` row), the older `shell` one is
+ * JSON with `metadata.exit_code`.
+ */
+export function codexOk(output: string): boolean {
+  if (/^(?:aborted by user|Script failed\b)/.test(output)) return false;
+  const code = (n: unknown) => typeof n === "number" && n !== 0;
+  const exited = /^(?:[A-Z][\w ]*: [^\n]*\n){0,3}(?:Process exited with code|Exit code:) (-?\d+)/.exec(output);
+  if (exited) return Number(exited[1]) === 0;
+  const json = (text: string): any => { try { return JSON.parse(text); } catch { return null; } };
+  const script = /^Script completed\n(?:Wall time [^\n]*\n)?Output:\n([\s\S]*)$/.exec(output);
+  const body = (script ? script[1]! : output).trim();
+  if (!body.startsWith("{") || !body.endsWith("}")) return true;
+  const o = json(body);
+  return !(code(o?.exit_code) || code(o?.metadata?.exit_code));
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function rowItems(row: any): Out {
   try {
@@ -76,7 +97,7 @@ function rowItems(row: any): Out {
     if (p.type === "custom_tool_call" || p.type === "function_call") return call(p, at);
     if ((p.type === "custom_tool_call_output" || p.type === "function_call_output") && typeof p.call_id === "string") {
       const output = textOf(p.output);
-      return [{ id: p.call_id, kind: "step-result", ok: !/^aborted by user/.test(output), output, at }];
+      return [{ id: p.call_id, kind: "step-result", ok: codexOk(output), output, at }];
     }
     return [];
   } catch {
