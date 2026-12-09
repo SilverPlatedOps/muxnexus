@@ -2555,7 +2555,7 @@ select.na-input:disabled { color: var(--dim); }
 @media (pointer: coarse) {
   .conv-bubble, .conv-step-line { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 }
-.conv-notice { align-self: center; padding: 2px 10px; color: var(--muted); font-size: 11px; text-align: center; }
+.conv-notice { align-self: center; max-width: 92%; padding: 2px 10px; color: var(--muted); font-size: 11px; text-align: center; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* A reply's prose reads in a proportional face, as in group chat; its code stays monospace (its own rules name the
    font), and so do the user's words, which may be pasted code. Larger on a phone, read at arm's length. */
 .conv-agent .conv-bubble { font: 13.5px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; }
@@ -2640,6 +2640,18 @@ select.na-input:disabled { color: var(--dim); }
 .conv-attach:hover:not(:disabled) { border-color: var(--accent); color: var(--fg-strong); }
 .conv-attach:disabled { opacity: 0.45; cursor: default; }
 /* The files attached to the next message: one row over the box, scrolled sideways when it holds more. */
+/* The slash commands matching what is typed, over the box. */
+.conv-cmds { display: flex; flex-direction: column; margin-bottom: 8px; max-height: 40dvh; overflow-y: auto; border: 1px solid var(--edge); border-radius: 8px; background: var(--panel); }
+.conv-cmds[hidden] { display: none; }
+.conv-cmd { display: flex; align-items: baseline; gap: 10px; min-height: 40px; padding: 6px 12px; border: 0; border-bottom: 1px solid var(--line-soft); background: none; color: var(--fg); font: 13px var(--mono); text-align: left; cursor: pointer; }
+.conv-cmd:last-child { border-bottom: 0; }
+.conv-cmd-name { flex: none; color: var(--fg-strong); }
+.conv-cmd-what { min-width: 0; color: var(--muted); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The status sheet's model and effort buttons. */
+.conv-choices { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.conv-choice { min-height: 34px; padding: 0 10px; border: 1px solid var(--edge); border-radius: 8px; background: var(--panel); color: var(--fg); font: 12px var(--mono); cursor: pointer; }
+.conv-choice.on { border-color: var(--accent); color: var(--fg-strong); }
+.conv-choice:disabled:not(.on) { color: var(--faint); cursor: default; }
 .conv-tray { display: flex; gap: 6px; margin-bottom: 8px; overflow-x: auto; overscroll-behavior-x: contain; }
 .conv-chip {
   flex: none; display: flex; align-items: center; gap: 6px; max-width: 220px; height: 52px; padding: 0 0 0 4px;

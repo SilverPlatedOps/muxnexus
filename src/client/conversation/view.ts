@@ -72,6 +72,30 @@ export interface ConversationView {
   tools(): { items: MenuItem[]; pick(action: MenuAction): boolean };
 }
 
+/** Claude's models by id, as `/model` takes them, newest family first. */
+const CLAUDE_MODELS = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"];
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+/** Slash commands that answer in the transcript (no picker on the terminal): offered as `/` is typed. */
+interface Command { name: string; what: string; args?: boolean }
+const CLAUDE_COMMANDS: Command[] = [
+  { name: "/compact", what: "summarise the conversation to free context", args: true },
+  { name: "/clear", what: "start a new conversation" },
+  { name: "/context", what: "what fills the context" },
+  { name: "/cost", what: "this conversation's spend and time" },
+  { name: "/model", what: "switch model: /model claude-sonnet-5-5", args: true },
+  { name: "/effort", what: "low, medium, high, xhigh or max", args: true },
+  { name: "/review", what: "review a pull request", args: true },
+  { name: "/init", what: "write a CLAUDE.md for this repo" },
+  { name: "/todos", what: "the task list" },
+];
+const CODEX_COMMANDS: Command[] = [
+  { name: "/compact", what: "summarise the conversation to free context" },
+  { name: "/new", what: "start a new conversation" },
+  { name: "/review", what: "review the current changes" },
+  { name: "/diff", what: "the changes, as git shows them" },
+  { name: "/init", what: "write an AGENTS.md for this repo" },
+];
+
 /** How much of a step's input or output is shown behind the tap: the server sends them whole. */
 const CLIP = 4000;
 /** Scrolled this close to the top, the page before is asked for. */
@@ -352,7 +376,10 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
   /** The files attached to the next message, over the text box. */
   const tray = el("div", "conv-tray");
   tray.hidden = true;
-  slot.append(draftEl, boundEl, waiting.el, tray, compose);
+  /** The slash commands that match what is typed, to tap rather than remember. */
+  const cmdsEl = el("div", "conv-cmds");
+  cmdsEl.hidden = true;
+  slot.append(draftEl, boundEl, waiting.el, cmdsEl, tray, compose);
   host.replaceChildren(head, info, main, slot);
 
   // ---- the header ----
@@ -480,7 +507,15 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
     };
     const parts: HTMLElement[] = [];
     const s = status ?? {};
-    if (s.model) parts.push(row("Model", `${modelName(s.model)}${s.effort ? ` · ${s.effort} effort` : ""}`, el("div", "conv-status-dim", s.model)));
+    if (s.model) {
+      const v: (string | Node)[] = [`${modelName(s.model)}${s.effort ? ` · ${s.effort} effort` : ""}`, el("div", "conv-status-dim", s.model)];
+      // Claude takes `/model <id>` and `/effort <level>` typed with their argument: no picker to answer.
+      if (agent === "claude") {
+        v.push(choices("Model", CLAUDE_MODELS.map((m) => ({ label: modelName(m), on: s.model === m, text: `/model ${m}` }))));
+        v.push(choices("Effort", EFFORTS.map((e) => ({ label: e, on: s.effort === e, text: `/effort ${e}` }))));
+      }
+      parts.push(row("Model", ...v));
+    }
     if (s.context !== undefined) {
       const of = s.window ? ` of ${s.window.toLocaleString()} (${Math.round((s.context / s.window) * 100)}%)` : "";
       parts.push(row("Context", `${s.context.toLocaleString()} tokens${of}`, el("div", "conv-status-dim", "what the last request sent the model")));
@@ -508,6 +543,30 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
       parts.push(row("Plan", `${p.done} of ${p.total} done`, list));
     }
     statusPane.replaceChildren(...(parts.length ? parts : [sheetNote("Nothing read yet")]));
+  }
+
+  /** A row of buttons, each typing its command: off while the agent works or waits (a command then would queue, or answer). */
+  function choices(label: string, options: { label: string; on: boolean; text: string }[]): HTMLElement {
+    const box = el("div", "conv-choices");
+    box.setAttribute("role", "group");
+    box.setAttribute("aria-label", label);
+    for (const o of options) {
+      const b = button(`conv-choice${o.on ? " on" : ""}`, o.label);
+      b.disabled = o.on || working || asked() || !target() || pending !== null;
+      b.title = working ? "After this turn" : o.text;
+      b.onclick = () => runCommand(o.text);
+      box.append(b);
+    }
+    return box;
+  }
+
+  /** A slash command sent as a message: its answer comes back as a notice under it. */
+  function runCommand(text: string) {
+    const to = target();
+    if (!to || working || asked() || pending) return;
+    if (attachedNow().length > 0) return deps.toast("Send or remove the attached files first");
+    closeSheet();
+    sendTo(text, to);
   }
 
   info.onclick = () => {
@@ -1355,8 +1414,28 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
     saveTyped(typed);
     grow();
     paintSlot();
+    paintCommands();
   }
   input.addEventListener("input", () => setTyped(input.value));
+
+  /** While the box holds a slash command being typed, the ones that match, with what each does. */
+  function paintCommands() {
+    const typed = input.value;
+    const known = agent === "codex" ? CODEX_COMMANDS : agent === "claude" ? CLAUDE_COMMANDS : [];
+    const m = /^\/(\S*)$/.exec(typed);
+    const shown = m && !compose.hidden ? known.filter((c) => c.name.startsWith(`/${m[1]}`)) : [];
+    cmdsEl.hidden = shown.length === 0;
+    cmdsEl.replaceChildren(...shown.map((c) => {
+      const b = button("conv-cmd");
+      b.append(el("span", "conv-cmd-name", c.name), el("span", "conv-cmd-what", c.what));
+      b.onclick = () => {
+        setTyped(c.args ? `${c.name} ` : c.name);
+        paintCommands();
+        input.focus();
+      };
+      return b;
+    }));
+  }
 
   // ---- attachments ----
   /** The files attached in the tab shown. */

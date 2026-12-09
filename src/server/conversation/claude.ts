@@ -31,7 +31,12 @@ function harness(id: string, at: string, text: string, parent: string | undefine
       return name ? [{ id, kind: "notice", at, text: clip(args ? `${name} ${args}` : name, 120) }] : [];
     }
     case "local-command-stdout":
-    case "local-command-stderr":
+    case "local-command-stderr": {
+      // What a slash command answered (`/model`: "Set model to Opus 5.5…"): the chat says so, as the terminal does.
+      const tag = text.trimStart().startsWith("<local-command-stderr") ? "local-command-stderr" : "local-command-stdout";
+      const said = plain(inside(text, tag)).replace(/\n{3,}/g, "\n\n").trim();
+      return said && said !== "(no content)" ? [{ id, kind: "notice", at, text: clip(said, 600) }] : [];
+    }
     case "local-command-caveat":
     // A task may report more than once, and the agent's reply says what came of it.
     case "task-notification":
