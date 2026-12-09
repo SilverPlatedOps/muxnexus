@@ -19,8 +19,8 @@ export type MenuAction =
   | "member-note" | "member-terminal" | "change-role" | "replace" | "remove" | "reconnect"
   // The conversation view's menu (conversation/view.ts).
   | "screen" | "links" | "search" | "changes"
-  // The title bar's switch between the conversation and the terminal (app.ts).
-  | "switch-view";
+  // The title bar's switch between the conversation and the terminal (app.ts), and this device's notifications.
+  | "switch-view" | "notify";
 
 export interface MenuItem {
   action: MenuAction;

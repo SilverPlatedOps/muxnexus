@@ -11,6 +11,7 @@ import { CHATS_DIR } from "./chat/store";
 import { PASTES_DIR } from "./pastes";
 import { UPLOADS_DIR } from "./uploads";
 import { createServer } from "./server";
+import { createPusher } from "./push";
 import { Tmux } from "./tmux";
 import { createUsageReader, localProfiles } from "./usage";
 import { createDockerReader } from "./docker";
@@ -160,6 +161,8 @@ if (import.meta.main) {
     memory: (tmux) => createMemoryReader({ panes: () => tmux.listPaneRoots(), footprint: footprintReader() }),
     docker: createDockerReader(),
     chatsDir: CHATS_DIR,
+    // Notifications, to the devices that turn them on; a server that can't keep its key runs without.
+    push: await createPusher().catch((e) => { console.warn(`notifications off: ${e instanceof Error ? e.message : String(e)}`); return undefined; }),
     pastesDir: PASTES_DIR,
     uploadsDir: UPLOADS_DIR,
   });

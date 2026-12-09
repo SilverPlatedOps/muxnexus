@@ -6,6 +6,7 @@ import { groupNames, isArchived, visualOrder } from "./groups";
 import { openNewAgent, type NewAgentHandle } from "./new-agent";
 import { knownFolders } from "./chat/model";
 import { createMenuActions, kindOf, type MenuExtra } from "./menu-actions";
+import type { MenuAction } from "./menus";
 import { onContextMenu } from "./popover";
 import { createTabs } from "./tabs";
 import { openMove, targets } from "./move";
@@ -31,11 +32,33 @@ import type { SessionInfo, SwapNotice, SystemStats, UsageSource, WindowInfo } fr
 import { createFolded } from "./folded";
 import { createChatUI, type ChatUI } from "./chat/ui";
 import { createGlobalSearch } from "./global-search";
+import { currentEndpoint, currentSubscription, pushBlocked, turnOff, turnOn } from "./push";
 
 const SESSION_KEY = "muxnexus.session";
 /** The tab to show after a reload into the other view (sessionStorage): the one shown before it. */
 const VIEW_WINDOW_KEY = "muxnexus.view-window";
 const PHONE = "(max-width: 720px)";
+
+// A notification tapped opens the tab it names (`/?open=<workspace>&tab=<window>`): taken as a reload into it is,
+// before the page picks its view, and taken off the address so a later reload doesn't jump back there.
+(() => {
+  const q = new URLSearchParams(location.search);
+  const open = q.get("open");
+  if (!open) return;
+  try {
+    localStorage.setItem(SESSION_KEY, open);
+    const tab = q.get("tab");
+    if (tab) sessionStorage.setItem(VIEW_WINDOW_KEY, tab);
+  } catch { /* storage blocked: the page opens where it would */ }
+  history.replaceState(null, "", location.pathname);
+})();
+// The Home Screen app's description, which an iPhone wants before it offers notifications.
+if (!document.querySelector('link[rel="manifest"]')) {
+  const manifest = document.createElement("link");
+  manifest.rel = "manifest";
+  manifest.href = "/manifest.webmanifest";
+  document.head.append(manifest);
+}
 
 const layout = document.getElementById("layout")!;
 const overlay = document.getElementById("overlay")!;
@@ -669,12 +692,70 @@ topMenu.onclick = () => {
 
 /** The title bar's switch to the other view, first, wherever chat is in use on this device (`offersViewSwitch`). */
 function withViewSwitch(tools: MenuExtra | undefined): MenuExtra | undefined {
-  if (!offersViewSwitch(pageView)) return tools;
+  const notify: MenuExtra["items"] = pushKey === null ? [] : [{ action: "notify", label: pushOn ? "Turn off notifications" : "Notify me on this device", hint: pushOn ? "this device" : "when an agent needs you" }];
+  const pick = (action: MenuAction) => (action === "notify" ? (toggleNotifications(), true) : tools?.pick(action) ?? false);
+  if (!offersViewSwitch(pageView)) return notify.length ? { items: [...notify, ...(tools?.items ?? [])], pick } : tools;
   return {
-    items: [{ action: "switch-view", label: convMode ? "Show as terminal" : "Show as chat", hint: "this workspace" }, ...(tools?.items ?? [])],
-    pick: (action) => (action === "switch-view" ? (switchView(), true) : tools?.pick(action) ?? false),
+    items: [{ action: "switch-view", label: convMode ? "Show as terminal" : "Show as chat", hint: "this workspace" }, ...notify, ...(tools?.items ?? [])],
+    pick: (action) => (action === "switch-view" ? (switchView(), true) : pick(action)),
   };
 }
+
+// ---- notifications on this device ----
+/** The server's push key; null while unknown, or when it sends none. */
+let pushKey: string | null = null;
+/** This device is subscribed, as the server knows it. */
+let pushOn = false;
+/** The user just asked to turn them on: the answer is theirs to hear (a quiet re-subscribe isn't). */
+let pushAsked = false;
+
+/** Asks the server whether this device is subscribed (and for its key), on every connect. */
+async function askPush() {
+  const endpoint = await currentEndpoint().catch(() => null);
+  conn.send({ t: "push-key", ...(endpoint ? { endpoint } : {}) });
+}
+
+/** From the menu's tap: the permission prompt must come straight from it. */
+function toggleNotifications() {
+  const blocked = pushBlocked();
+  if (blocked) return sidebar.toast(blocked);
+  if (pushOn) {
+    void turnOff().then((endpoint) => {
+      if (endpoint) conn.send({ t: "push-unsubscribe", endpoint });
+      pushOn = false;
+      sidebar.toast("Notifications off on this device");
+    }, (e: Error) => sidebar.toast(e.message));
+    return;
+  }
+  const key = pushKey;
+  if (!key) return;
+  pushAsked = true;
+  void turnOn(key).then((subscription) => {
+    conn.send({ t: "push-subscribe", subscription });
+  }, (e: Error) => sidebar.toast(e.message || "Couldn't turn notifications on"));
+}
+
+// Someone at the page now (in front, touched in the last two minutes): no notification while anyone is.
+const PRESENT_MS = 120_000;
+let touchedAt = Date.now();
+let presenceSent: boolean | null = null;
+function presence() {
+  const active = document.visibilityState === "visible" && Date.now() - touchedAt < PRESENT_MS;
+  if (active !== presenceSent && conn.send({ t: "presence", active })) presenceSent = active;
+}
+for (const type of ["pointerdown", "keydown", "wheel", "touchstart"]) {
+  document.addEventListener(type, () => {
+    touchedAt = Date.now();
+    if (presenceSent !== true) presence();
+  }, { capture: true, passive: true });
+}
+document.addEventListener("visibilitychange", presence);
+setInterval(presence, 15_000);
+// A tapped notification for a page already open, where the worker couldn't steer it.
+navigator.serviceWorker?.addEventListener("message", (e) => {
+  const open = (e.data as { open?: unknown } | null)?.open;
+  if (typeof open === "string" && new URL(open, location.href).origin === location.origin) location.href = open;
+});
 
 /** This workspace in the other view on this device from now on: the page reloads built for it, on the same tab. */
 function switchView() {
@@ -986,6 +1067,9 @@ function openWindow(session: string, id: string) {
 const conn = new Connection(wsUrl, {
   onOpen() {
     hideReconnect();
+    presenceSent = null;
+    presence();
+    void askPush();
     notes.reconnected();
     chatUI?.connected();
     // A new socket starts with the overview off on the server's side.
@@ -1051,6 +1135,20 @@ const conn = new Connection(wsUrl, {
         if (lastSwap) nudge.update(lastSwap, sessions);
         break;
       }
+      case "push-key":
+        pushKey = m.key;
+        pushOn = m.on === true;
+        // Subscribed here but unknown to the server (its file was lost): told again, quietly.
+        if (pushKey && !pushOn) void currentSubscription().then((sub) => { if (sub) conn.send({ t: "push-subscribe", subscription: sub }); }).catch(() => {});
+        break;
+      case "push-result":
+        if (m.ok) {
+          const was = pushOn;
+          pushOn = m.on;
+          if (m.on && !was && pushAsked) sidebar.toast("Notifications on: you'll hear when an agent needs you or finishes a long turn");
+        } else if (pushAsked) sidebar.toast(m.error ?? "Couldn't turn notifications on");
+        pushAsked = false;
+        break;
       case "usage":
         // Kept, not just rendered: the "Move to..." picker lists the same
         // accounts with the same bars, and it opens between usage updates.

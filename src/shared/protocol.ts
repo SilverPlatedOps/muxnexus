@@ -304,7 +304,14 @@ export type ClientMessage =
   | { t: "settings-save"; settings: ServerSettings }
   /** The git checkouts in the settings' scan folders, for the New agent form; answered with `repos`. */
   | { t: "repos" }
-  | { t: "ping" };
+  | { t: "ping" }
+  /** Whether this page's user is at it now: in front and touched lately. While any is, no notification is sent. */
+  | { t: "presence"; active: boolean }
+  /** The key a device subscribes with; with `endpoint`, whether that device's subscription is known here. */
+  | { t: "push-key"; endpoint?: string }
+  /** A device's push subscription, as its PushManager gives it (`toJSON()`). */
+  | { t: "push-subscribe"; subscription: { endpoint: string; keys: { p256dh: string; auth: string } } }
+  | { t: "push-unsubscribe"; endpoint: string };
 
 /**
  * Settings that belong to the server rather than to one browser: saved in a
@@ -647,4 +654,7 @@ export type ServerMessage =
   | { t: "repos"; repos: string[] }
   | { t: "error"; message: string }
   /** The answer to a `ping`. */
-  | { t: "pong" };
+  | { t: "pong" }
+  /** The server's push key (null: it sends no notifications); `on`, whether the device asked about is subscribed. */
+  | { t: "push-key"; key: string | null; on?: boolean }
+  | { t: "push-result"; ok: boolean; on: boolean; error?: string };

@@ -24,6 +24,10 @@ import { createUploadStore, MAX_UPLOAD } from "./uploads";
 import type { Attached } from "./conversation/actions";
 import { GENERIC_KEYS } from "./conversation/actions";
 import { createConversationHub } from "./conversation/hub";
+import { readPage } from "./conversation/reader";
+import { isSubscription, type Pusher } from "./push";
+import { createAgentWatch } from "./push-watch";
+import type { ConvItem } from "../shared/conversation";
 import { createChatStore, isChatId } from "./chat/store";
 import type { DockerReader } from "./docker";
 import type { MemoryReader, MemoryReading } from "./memory";
@@ -119,6 +123,8 @@ export interface ServerOptions {
    * or deliver anything of the user's.
    */
   chatsDir?: string;
+  /** Notifications to the devices that asked: absent, no push. */
+  push?: Pusher;
   /** Where images pasted into a terminal are saved. Absent, there is no paste route. */
   pastesDir?: string;
   /** Where files attached in the conversation view that aren't images are saved. Absent (or no `pastesDir`), there is no upload route. */
@@ -164,9 +170,14 @@ interface ConnData {
   /** What it was last sent of each, so a change goes out once. */
   sentChats: string | null;
   sentChat: string | null;
+  /** Its user is at it now (the page in front, touched lately): no notification goes out while one is. */
+  active: boolean;
 }
 
 type Socket = ServerWebSocket<ConnData>;
+
+/** How often the agents' states are read for notifications, with a device subscribed. */
+const PUSH_WATCH_MS = 3000;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -298,6 +309,15 @@ export async function spawnFolder(folder: string, home: string = homedir()): Pro
 
 export function createServer(opts: ServerOptions): RunningServer {
   const tmux = new Tmux(opts.socketName, opts.socketPath);
+
+  function manifest(): Response {
+    const m = {
+      name: "muxnexus", short_name: "muxnexus", start_url: "/", scope: "/", display: "standalone",
+      background_color: "#1e2127", theme_color: "#1e2127",
+      icons: [{ src: "/icon-180.png", sizes: "180x180", type: "image/png" }],
+    };
+    return new Response(JSON.stringify(m), { headers: { "content-type": "application/manifest+json", "cache-control": "no-cache" } });
+  }
 
   async function linkedFile(url: URL): Promise<Response> {
     let path = url.searchParams.get("path");
@@ -615,6 +635,36 @@ export function createServer(opts: ServerOptions): RunningServer {
   /** The conversation view's subscriptions: its timer runs only while some socket has one open. */
   const conv = createConversationHub({ tmux });
 
+  // ---------------------------------------------------------------------------
+  // Notifications: with a device subscribed, the agents' states are read whether or not a browser is open.
+  const watch = opts.push ? createAgentWatch({
+    async sessions() {
+      if (Date.now() - lastSessionsAt > 1000) {
+        const read = await tmux.listState();
+        lastSessions = read.sessions;
+        lastSessionsAt = Date.now();
+      }
+      return label(lastSessions);
+    },
+    async items(windowId) {
+      const info = await tmux.agentOfWindow(windowId);
+      const path = info?.kind === "claude" ? info.conversation?.transcriptPath : info?.thread?.path;
+      if (!info?.kind || !path) return [];
+      const page = await readPage(info.kind, path, { limit: 30 });
+      // Raw rows: a step's result is its own row, joined here so a step answered is not taken as waiting.
+      const done = new Set(page.items.filter((i) => i.kind === "step-result").map((i) => i.id));
+      return page.items.flatMap((i): ConvItem[] => (i.kind === "step-result" ? [] : i.kind === "step" && done.has(i.id) ? [{ ...i, result: { ok: true, output: "", at: i.at } }] : [i]));
+    },
+    present: () => [...clients].some((ws) => ws.data.active && ws.readyState === WebSocket.OPEN),
+    send: (m) => opts.push!.send(m),
+  }) : null;
+  let watching = false;
+  const pushTimer = watch ? setInterval(() => {
+    if (watching || opts.push!.count() === 0) return;
+    watching = true;
+    void watch().catch(() => {}).finally(() => { watching = false; });
+  }, PUSH_WATCH_MS) : undefined;
+
   /**
    * An image pasted into a terminal: POST /api/paste-image with the bytes, and
    * the answer is the path it was saved at, on this machine. A page of this
@@ -818,6 +868,19 @@ export function createServer(opts: ServerOptions): RunningServer {
         case "ping":
           // Answered, so a phone can tell a socket iOS left looking open from one that works.
           return send(ws, { t: "pong" });
+        case "presence":
+          ws.data.active = m.active === true;
+          return;
+        case "push-key":
+          return send(ws, { t: "push-key", key: opts.push?.publicKey ?? null, ...(opts.push && typeof m.endpoint === "string" ? { on: opts.push.has(m.endpoint) } : {}) });
+        case "push-subscribe":
+          if (!opts.push) return send(ws, { t: "push-result", ok: false, on: false, error: "This server sends no notifications" });
+          if (!isSubscription(m.subscription)) return send(ws, { t: "push-result", ok: false, on: false, error: "invalid subscription" });
+          opts.push.add(m.subscription);
+          return send(ws, { t: "push-result", ok: true, on: true });
+        case "push-unsubscribe":
+          if (typeof m.endpoint === "string") opts.push?.remove(m.endpoint);
+          return send(ws, { t: "push-result", ok: true, on: false });
         case "system":
           if (typeof m.on !== "boolean" || (m.list !== undefined && typeof m.list !== "boolean")) return send(ws, { t: "error", message: "invalid system" });
           ws.data.system = m.on;
@@ -1436,6 +1499,12 @@ export function createServer(opts: ServerOptions): RunningServer {
         return linkedFile(url);
       }
       if (url.pathname === "/licence") return licencePage();
+      // The notifications' worker, and what a Home Screen app is: fixed addresses, outside the page's bundle.
+      if (url.pathname === "/sw.js") {
+        return new Response(Bun.file(join(import.meta.dir, "../client/sw.js")), { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache" } });
+      }
+      if (url.pathname === "/manifest.webmanifest") return manifest();
+      if (url.pathname === "/icon-180.png") return new Response(Bun.file(join(import.meta.dir, "../client/apple-touch-icon.png")), { headers: { "content-type": "image/png" } });
       if (url.pathname === "/api/chat/hook") return chatHook(req, srv.requestIP(req));
       if (url.pathname === "/api/focus") return focusPane(req, srv.requestIP(req));
       if (url.pathname === "/api/board") return boardResponse(req);
@@ -1461,7 +1530,7 @@ export function createServer(opts: ServerOptions): RunningServer {
           console.warn(`refused a WebSocket for Host "${host}"; pass --allow-host ${hostOnly(host ?? "")} to allow it`);
           return new Response("Forbidden: unrecognised Host", { status: 403 });
         }
-        const ok = srv.upgrade(req, { data: { local: isThisMachine(srv.requestIP(req)?.address), pty: null, session: null, sessionId: null, sentState: null, cols: 80, rows: 24, attachSeq: 0, view: null, scrolled: false, typing: null, system: false, list: false, memory: false, docker: false, chats: false, chatOpen: null, sentChats: null, sentChat: null } });
+        const ok = srv.upgrade(req, { data: { local: isThisMachine(srv.requestIP(req)?.address), pty: null, session: null, sessionId: null, sentState: null, cols: 80, rows: 24, attachSeq: 0, view: null, scrolled: false, typing: null, system: false, list: false, memory: false, docker: false, chats: false, chatOpen: null, sentChats: null, sentChat: null, active: false } });
         return ok ? undefined : new Response("WebSocket upgrade failed", { status: 400 });
       }
       return new Response("Not found", { status: 404 });
@@ -1533,6 +1602,7 @@ export function createServer(opts: ServerOptions): RunningServer {
       opts.vitals?.stop();
       clearInterval(dockerTimer);
       clearInterval(chatTimer);
+      clearInterval(pushTimer);
       conv.stop();
       for (const ws of clients) {
         ws.data.attachSeq++; // invalidate any in-flight attach
