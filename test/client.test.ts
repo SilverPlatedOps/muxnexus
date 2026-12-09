@@ -85,3 +85,73 @@ describe("Connection against a real server", () => {
     conn.close();
   });
 });
+
+describe("Connection liveness", () => {
+  test("the server answers a ping, and the answer is not handed on", async () => {
+    const SOCKET = "cmux-viewer-test-client-pong";
+    const server = createServer({ hosts: ["127.0.0.1"], port: 0, socketName: SOCKET, pollMs: 200 });
+    const messages: ServerMessage[] = [];
+    let opened = 0;
+    let closed = 0;
+    const conn = new Connection(`ws://127.0.0.1:${server.port}/ws`, {
+      onOpen: () => { opened++; },
+      onClose: () => { closed++; },
+      onMessage: (m) => { messages.push(m); },
+      onOutput: () => {},
+    }, { headers: { Origin: `http://127.0.0.1:${server.port}` }, pingMs: 100, pongWaitMs: 80 });
+    try {
+      conn.connect();
+      await waitFor(() => opened === 1, 2000, "open");
+      await Bun.sleep(600);
+      expect(closed).toBe(0);
+      expect(messages.some((m) => (m as { t: string }).t === "pong")).toBe(false);
+    } finally {
+      conn.close();
+      server.stop();
+    }
+  });
+
+  test("a socket whose pings go unanswered is dropped and opened again", async () => {
+    // A server that takes the socket and then says nothing, as one iOS left open after sleep looks.
+    const mute = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req, s) => (s.upgrade(req) ? undefined : new Response("no", { status: 400 })), websocket: { message() {} } });
+    let opened = 0;
+    let closed = 0;
+    const conn = new Connection(`ws://127.0.0.1:${mute.port}/`, {
+      onOpen: () => { opened++; },
+      onClose: () => { closed++; },
+      onMessage: () => {},
+      onOutput: () => {},
+    }, { pingMs: 100, pongWaitMs: 80 });
+    try {
+      conn.connect();
+      await waitFor(() => opened === 1, 2000, "open");
+      await waitFor(() => closed === 1, 2000, "found dead");
+      await waitFor(() => opened === 2, 3000, "opened again");
+    } finally {
+      conn.close();
+      mute.stop(true);
+    }
+  });
+
+  test("retryNow on a socket that answers keeps it", async () => {
+    const echo = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req, s) => (s.upgrade(req) ? undefined : new Response("no", { status: 400 })), websocket: { message(ws) { ws.send('{"t":"pong"}'); } } });
+    let opened = 0;
+    let closed = 0;
+    const conn = new Connection(`ws://127.0.0.1:${echo.port}/`, {
+      onOpen: () => { opened++; },
+      onClose: () => { closed++; },
+      onMessage: () => {},
+      onOutput: () => {},
+    });
+    try {
+      conn.connect();
+      await waitFor(() => opened === 1, 2000, "open");
+      conn.retryNow();
+      await Bun.sleep(300);
+      expect([opened, closed]).toEqual([1, 0]);
+    } finally {
+      conn.close();
+      echo.stop(true);
+    }
+  });
+});

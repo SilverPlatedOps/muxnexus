@@ -816,7 +816,8 @@ export function createServer(opts: ServerOptions): RunningServer {
     try {
       switch (m.t) {
         case "ping":
-          return;
+          // Answered, so a phone can tell a socket iOS left looking open from one that works.
+          return send(ws, { t: "pong" });
         case "system":
           if (typeof m.on !== "boolean" || (m.list !== undefined && typeof m.list !== "boolean")) return send(ws, { t: "error", message: "invalid system" });
           ws.data.system = m.on;

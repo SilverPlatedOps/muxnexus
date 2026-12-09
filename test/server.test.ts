@@ -304,7 +304,7 @@ test("binary input before attach is dropped without error", async () => {
   c.ws.close();
 });
 
-test("errors are reported, unknown types rejected, ping ignored", async () => {
+test("errors are reported, unknown types rejected, ping answered with a pong alone", async () => {
   const c = await connect();
   await waitFor(() => c.last("state"));
   c.send({ t: "kill-session", session: "nope" });
@@ -316,7 +316,7 @@ test("errors are reported, unknown types rejected, ping ignored", async () => {
   const before = c.messages.length;
   c.send({ t: "ping" });
   await Bun.sleep(150);
-  expect(c.messages.length).toBe(before);
+  expect(c.messages.slice(before).map((m) => m.t)).toEqual(["pong"]);
   c.ws.close();
 });
 

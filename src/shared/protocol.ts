@@ -643,4 +643,6 @@ export type ServerMessage =
   | { t: "settings"; settings: ServerSettings; error?: string }
   /** Git checkouts as `~/github/shop-api`, sorted by name. */
   | { t: "repos"; repos: string[] }
-  | { t: "error"; message: string };
+  | { t: "error"; message: string }
+  /** The answer to a `ping`. */
+  | { t: "pong" };
