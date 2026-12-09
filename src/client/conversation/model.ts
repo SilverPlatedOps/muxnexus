@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Aditya Wirya Darma. Additional terms: see NOTICE.
 
-import type { Card, CardOption, ConvError, ConvItem, ConvLimit, ConvStatus, Live, PlanItem, StepResult } from "../../shared/conversation";
+import type { Card, CardOption, ConvError, ConvItem, ConvLimit, ConvStatus, Live, PlanItem, QueuedMessage, StepResult } from "../../shared/conversation";
 import type { ClientMessage, SessionInfo, WindowInfo } from "../../shared/protocol";
 import { formatElapsed } from "../agent";
 import { toolName } from "../../shared/steps";
@@ -278,6 +278,31 @@ export function outgoingTag(out: Outgoing, working: boolean): string {
   const where = out.state === "sending" ? "Sending…" : working ? "queued" : "";
   const files = out.files > 0 && out.text.trim() !== "" ? `${out.files} file${out.files === 1 ? "" : "s"}` : "";
   return [where, files].filter(Boolean).join(" · ");
+}
+
+/**
+ * The agent's queue (`conv-queue`) less the messages an outgoing bubble already stands for: those typed at the desk,
+ * or sent from a page since reloaded, which keeps no bubble.
+ */
+export function queuedOnly(queued: QueuedMessage[], outgoing: Outgoing[]): QueuedMessage[] {
+  return queued.filter((q) => !outgoing.some((o) => standsFor(o, q)));
+}
+
+/**
+ * Whether bubble `out` is the queued message `q`: the same words exactly, the image tokens after them aside, and the
+ * paths of files sent with them on lines of their own. Never `settles`'s looser match, under which a slash command or
+ * files alone stand for any message.
+ */
+function standsFor(out: Outgoing, q: QueuedMessage): boolean {
+  const words = spaced(out.text);
+  const rest = spaced(q.text.replace(/\[Image #\d+\]/gu, ""));
+  if (words === "") return out.files > 0 && q.images > 0 && rest === "";
+  return rest === words || (out.files > 0 && rest.startsWith(`${words}\n`));
+}
+
+/** The line over a message that waits in the queue, or was taken from it: "queued", and the images that went with it. */
+export function queuedTag(images: number): string {
+  return images > 0 ? `queued · ${images} image${images === 1 ? "" : "s"}` : "queued";
 }
 
 /** What an outgoing bubble holds: the words, or for files alone how many. */

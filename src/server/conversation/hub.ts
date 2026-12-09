@@ -11,7 +11,8 @@ import { afterStop, answer, conversationOf, cycleMode, pressKey, restart, screen
 import { aroundPrompt } from "./claude";
 import { paneLines } from "./pane";
 import { changesIn, diffOf } from "./changes";
-import { linksIn, readPage, readSince, searchFile } from "./reader";
+import { foldQueue, queuedShown } from "./queue";
+import { linksIn, queueAt, readPage, readSince, searchFile } from "./reader";
 import { createStatusReader } from "./status";
 
 /**
@@ -54,6 +55,9 @@ interface Sub {
   busy: boolean;
   /** The last `conv-status` sent, as JSON; null before any. */
   status: string | null;
+  /** The agent's queue of messages typed while it worked, as the transcript has it; `queueSent` the last sent, as JSON. */
+  queue: string[];
+  queueSent: string | null;
   /** When it was last read: the mode, on the screen alone, is read again now and then with no news. */
   statusAt: number;
   /**
@@ -167,12 +171,27 @@ export function createConversationHub({ tmux: given, pollMs = 1000 }: { tmux: Hu
     const path = transcriptOf(info);
     // The last page, never a read from 0 forward: a file can be tens of megabytes.
     const page = kind && path ? await readPage(kind, path, {}).catch(() => null) : null;
+    // The queue up to the same byte: what is appended after it comes with the next read.
+    const queue = kind && path && page ? await queueAt(kind, path, page.end).catch(() => []) : [];
     if (!current(ws, sub) || (retry && !page)) return;
-    Object.assign(sub, { kind, conversation: info ? conversationOf(info) : null, pane: info?.paneId ?? null, path, end: page?.end ?? null, card: null, live: null, told: null, status: null, statusAt: 0, doubt: false });
+    Object.assign(sub, {
+      kind, conversation: info ? conversationOf(info) : null, pane: info?.paneId ?? null, path, end: page?.end ?? null, card: null, live: null,
+      told: null, status: null, statusAt: 0, doubt: false, queue, queueSent: null,
+    });
     send(ws, {
       t: "conv", windowId: sub.windowId, agent: sub.kind, conversation: sub.conversation, ...(info?.fresh ? { fresh: true } : {}),
       items: page?.items ?? [], start: page?.start ?? 0, end: page?.end ?? 0,
     });
+    sendQueue(ws, sub);
+  }
+
+  /** The messages waiting in the agent's queue, sent when they changed (and after every `conv`, which clears them). */
+  function sendQueue(ws: HubSocket, sub: Sub) {
+    const queued = queuedShown(sub.queue);
+    const json = JSON.stringify(queued);
+    if (json === sub.queueSent) return;
+    sub.queueSent = json;
+    send(ws, { t: "conv-queue", windowId: sub.windowId, conversation: sub.conversation, queued });
   }
 
   /**
@@ -196,6 +215,11 @@ export function createConversationHub({ tmux: given, pollMs = 1000 }: { tmux: Hu
     if (page.start !== sub.end) return afresh();
     sub.end = page.end;
     if (page.items.length > 0) send(ws, { t: "conv-items", windowId: sub.windowId, items: page.items });
+    // After the items: a message taken into the turn shows as its item first, then leaves the queue.
+    if (page.queue && page.queue.length > 0) {
+      sub.queue = foldQueue(sub.queue, page.queue);
+      sendQueue(ws, sub);
+    }
     return page.items.length > 0;
   }
 
@@ -352,7 +376,7 @@ export function createConversationHub({ tmux: given, pollMs = 1000 }: { tmux: Hu
   return {
     /** Shows `windowId`'s conversation on `ws`, in place of any other, then keeps it current. */
     async open(ws: HubSocket, windowId: string) {
-      const sub: Sub = { windowId, kind: null, conversation: null, pane: null, path: null, end: null, card: null, live: null, told: null, busy: true, status: null, statusAt: 0, doubt: false };
+      const sub: Sub = { windowId, kind: null, conversation: null, pane: null, path: null, end: null, card: null, live: null, told: null, busy: true, status: null, statusAt: 0, doubt: false, queue: [], queueSent: null };
       subs.set(ws, sub);
       sync();
       try {

@@ -357,6 +357,33 @@ describe("the conversation hub", () => {
     }
   });
 
+  test("the messages waiting in the agent's queue are sent on opening and whenever the queue changes", async () => {
+    const path = transcript();
+    const q = (operation: string, content?: string) =>
+      `${JSON.stringify({ type: "queue-operation", operation, timestamp: "2026-01-01T10:09:00.000Z", sessionId: "sess-1", ...(content === undefined ? {} : { content }) })}\n`;
+    appendFileSync(path, q("enqueue", "and lint"));
+    const { tmux } = fakeTmux(claude(path, "running"), pane("claude-idle-empty"));
+    const hub = createConversationHub({ tmux, pollMs: 30 });
+    const ws = socket();
+    try {
+      await hub.open(ws, "@1");
+      expect(ws.last("conv-queue")).toMatchObject({ windowId: "@1", conversation: "sess-1", queued: [{ text: "and lint", images: 0 }] });
+      appendFileSync(path, q("enqueue", "look [Image #2]"));
+      await waitFor(() => ws.all("conv-queue").length === 2, 1000, "the second message queued");
+      expect(ws.last("conv-queue")!.queued).toEqual([{ text: "and lint", images: 0 }, { text: "look [Image #2]", images: 1 }]);
+      // The oldest taken as the next turn: its own item comes first, then the queue without it.
+      appendFileSync(path, q("dequeue") + reply("n9", "On it."));
+      await waitFor(() => ws.all("conv-queue").length === 3, 1000, "the queue after the take");
+      expect(ws.last("conv-queue")!.queued).toEqual([{ text: "look [Image #2]", images: 1 }]);
+      // Rows that leave the queue as it was send nothing.
+      appendFileSync(path, reply("n10", "Done."));
+      await waitFor(() => ws.all("conv-items").length === 2, 1000, "the reply");
+      expect(ws.all("conv-queue")).toHaveLength(3);
+    } finally {
+      hub.stop();
+    }
+  });
+
   test("another conversation in the tab, or a rewritten file, is sent afresh and never appended", async () => {
     const first = transcript();
     const { state, tmux } = fakeTmux(claude(first, "done"), pane("claude-idle-empty"));

@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Aditya Wirya Darma. Additional terms: see NOTICE.
 
 import { SEARCH_LIMITS, type AgentKind } from "../../shared/chat";
-import type { Card, ConvItem, ConvStatus, Live, StepResult } from "../../shared/conversation";
+import type { Card, ConvItem, ConvStatus, Live, QueuedMessage, StepResult } from "../../shared/conversation";
 import type { AgentInfo, ClientMessage, ServerMessage, SessionInfo, UsageWindow, WindowInfo } from "../../shared/protocol";
 import { formatElapsed, GLYPH, GLYPH_TITLE, needsYouCount, nextAttention, profileBadge, windowGlyph } from "../agent";
 import { workingDots } from "../chat/activity";
@@ -22,7 +22,7 @@ import { editOf, type Edit } from "../../shared/steps";
 import { formatReset, kindLabel, trafficLight } from "../usage";
 import {
   clipAround, composedAs, type Composed, CONV_ERROR, foldSteps, hitShown, linkRows, mergeItems, pageFor, readForShown, runLine, sendAs, type Step, stepLine, stuckToBottom, writtenElsewhere,
-  expireOutgoing, liveLine, type Outgoing, outgoingTag, outgoingText, shownInput, unsettled, unsettledOnLoad,
+  expireOutgoing, liveLine, type Outgoing, outgoingTag, outgoingText, queuedOnly, queuedTag, shownInput, unsettled, unsettledOnLoad,
   fullestLimit, limitName, modelName, planLine, statusLine, clockTime, dayKey, dayLabel,
 } from "./model";
 
@@ -296,6 +296,8 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
   info.append(infoBadge, infoText, infoQuota, infoPlan);
   /** As the transcript last said, for the conversation shown; null before its first word. */
   let status: ConvStatus | null = null;
+  /** The messages waiting in the agent's queue, as the server read them from the transcript (`conv-queue`). */
+  let queued: QueuedMessage[] = [];
   /** A Shift+Tab on its way: the button waits for its answer. */
   let modeReq: string | null = null;
   /** A restart on its way, and the tab it is for: its answer is heard wherever the phone has moved since. */
@@ -899,7 +901,7 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
     switch (it.kind) {
       case "you": {
         e = el("div", "conv-item conv-you");
-        if (it.queued) e.append(el("div", "conv-meta", "queued"));
+        if (it.queued) e.append(el("div", "conv-meta", queuedTag(it.images ?? 0)));
         const b = el("div", "conv-bubble", it.text);
         stamp(b, it.at);
         e.append(b);
@@ -1270,12 +1272,18 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
   /** Each as a bubble under where it is on its way; none over a page found by search, which is not the list's end. */
   function paintOutgoing() {
     const outs = detached || !agent ? [] : outgoingNow();
-    const drawing = JSON.stringify(outs.map((o) => [o.req, outgoingTag(o, working), o.state]));
+    // Waiting in the queue with no bubble here: typed at the desk, or sent from this page before it was reloaded.
+    const waits = detached || !agent ? [] : queuedOnly(queued, outs);
+    const drawing = JSON.stringify([outs.map((o) => [o.req, outgoingTag(o, working), o.state]), waits]);
     if (drawing === outgoingDrawn) return;
     outgoingDrawn = drawing;
     const stuck = atEnd();
-    outEl.hidden = outs.length === 0;
-    outEl.replaceChildren(...outs.map((o) => {
+    outEl.hidden = outs.length === 0 && waits.length === 0;
+    outEl.replaceChildren(...waits.map((q) => {
+      const e = el("div", "conv-item conv-you conv-outgoing conv-queued");
+      e.append(el("div", "conv-meta", queuedTag(q.images)), el("div", "conv-bubble", q.text));
+      return e;
+    }), ...outs.map((o) => {
       const e = el("div", `conv-item conv-you conv-outgoing${o.state === "sending" ? " sending" : ""}`);
       e.dataset.req = o.req;
       const tag = outgoingTag(o, working);
@@ -1608,6 +1616,7 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
       confirming = false;
       // The new conversation's status follows its `conv`.
       status = null;
+      queued = [];
       modeReq = null;
       restartWork = null;
       resetSheet();
@@ -1798,6 +1807,12 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
           if (stuck && !detached) toEnd();
         }
         return true;
+      case "conv-queue":
+        if (readForShown(m, { windowId, conversation })) {
+          queued = m.queued;
+          paintOutgoing();
+        }
+        return true;
       case "conv-status":
         if (readForShown(m, { windowId, conversation })) {
           status = m.status;
@@ -1857,6 +1872,7 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
       agent = undefined;
       conversation = null;
       status = null;
+      queued = [];
       modeReq = null;
       restartWork = null;
       fresh = false;
@@ -1904,6 +1920,7 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
       agent = undefined;
       conversation = null;
       status = null;
+      queued = [];
       modeReq = null;
       restartWork = null;
       paintInfo();

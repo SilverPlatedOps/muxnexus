@@ -11,10 +11,18 @@ import type { PaneLine, PaneRead } from "./pane";
 /** `paste-then-up`: the field is left with Up once its words show (a multi-select question's: Enter would untick it). */
 export interface KeyPlan { keys: string[]; text?: "paste-then-enter" | "paste-then-up"; followUp?: boolean }
 
+/**
+ * What a transcript row does to the agent's queue of messages typed while it worked: one added, the oldest taken
+ * as the next turn, or one taken by its words (into the turn going on, or back into the prompt).
+ */
+export type QueueOp = { op: "add"; text: string } | { op: "take" } | { op: "drop"; text: string };
+
 export interface ConvAdapter {
   kind: AgentKind;
   /** One parsed JSONL row in, zero or more items out. */
   rowItems(row: unknown): (ConvItem | StepResult)[];
+  /** What the row does to the queue; null for a row that isn't about it. */
+  queueOp?(row: unknown): QueueOp | null;
   /** A `capture-pane -p -e` of the agent's window: its dialog, draft and working state. Fails closed. */
   readPane(ansi: string): PaneRead;
   /**

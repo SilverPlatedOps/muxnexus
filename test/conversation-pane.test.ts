@@ -604,6 +604,10 @@ test("a prompt holds the words, then exactly the images pasted after them, as th
     expect(shows(kind, "look at this [Image #3]", "look at this ", 2)).toBe(false);
     expect(shows(kind, "[Image #1] [Image #2]", "", 1)).toBe(false);
     expect(shows(kind, "x [Image #1]", "", 1)).toBe(false);
+    // A token the prompt wrapped at its space: `[Image` ends one row, `#1]` starts the next (2.1.340, 155 columns).
+    expect(shows(kind, "big modal unscrollable in mobile [Image\n#1]", "big modal unscrollable in mobile ", 1)).toBe(true);
+    expect(shows(kind, "look at this [Image #3] [Image\n#4] [Image #5]", "look at this ", 3)).toBe(true);
+    expect(shows(kind, "look at this [Image\n#3]", "look at this ", 2)).toBe(false);
     // Other words, and nothing at all, are never the phone's.
     expect(shows(kind, "look at that [Image #3]", "look at this ", 1)).toBe(false);
     expect(shows(kind, "", "", 1)).toBe(false);

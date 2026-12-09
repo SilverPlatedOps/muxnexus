@@ -5,7 +5,8 @@ import { open } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
 import type { AgentKind } from "../../shared/chat";
 import type { ConvItem, StepResult } from "../../shared/conversation";
-import { adapterFor } from "./adapter";
+import { adapterFor, type QueueOp } from "./adapter";
+import { foldQueue } from "./queue";
 
 /**
  * Reads a transcript from byte offsets, never the whole file: the newest page
@@ -23,6 +24,8 @@ export interface Page {
   end: number;
   /** How many bytes were read from disk to build this page. */
   bytesRead?: number;
+  /** A forward read's rows about the agent's queue, in order. */
+  queue?: QueueOp[];
 }
 
 const PAGE_CHUNK = 256 * 1024;
@@ -133,6 +136,12 @@ async function lineStart(fh: FileHandle, at: number): Promise<number> {
 async function forwardFrom(fh: FileHandle, kind: AgentKind, from: number, size: number, maxItems = Infinity): Promise<Page> {
   const adapter = adapterFor(kind);
   const items: Item[] = [];
+  const queue: QueueOp[] = [];
+  const take = (row: unknown) => {
+    items.push(...adapter.rowItems(row));
+    const op = adapter.queueOp?.(row);
+    if (op) queue.push(op);
+  };
   let pos = from;
   let rest: Buffer = Buffer.alloc(0);
   let restStart = from;
@@ -149,20 +158,47 @@ async function forwardFrom(fh: FileHandle, kind: AgentKind, from: number, size: 
       const text = rest.subarray(s, i).toString("utf8");
       s = i + 1;
       const row = text ? parseRow(text) : undefined;
-      if (row !== undefined) items.push(...adapter.rowItems(row));
+      if (row !== undefined) take(row);
     }
     restStart += s;
     rest = rest.subarray(s);
-    if (items.length >= maxItems) return { items, start: from, end: restStart, bytesRead: bytes };
+    if (items.length >= maxItems) return { items, start: from, end: restStart, bytesRead: bytes, queue };
   }
   if (rest.length > 0) {
     const row = parseRow(rest.toString("utf8"));
     if (row !== undefined) {
-      items.push(...adapter.rowItems(row));
+      take(row);
       restStart += rest.length;
     }
   }
-  return { items, start: from, end: restStart, bytesRead: bytes };
+  return { items, start: from, end: restStart, bytesRead: bytes, queue };
+}
+
+/** How far back the queue is looked for on opening a conversation: a message waits minutes, not megabytes. */
+const QUEUE_SCAN_BYTES = 2 * 1024 * 1024;
+
+/** The agent's queue as the transcript's last `scanBytes` leave it, up to byte `end`: only its own rows are parsed. */
+export async function queueAt(kind: AgentKind, path: string, end: number, scanBytes = QUEUE_SCAN_BYTES): Promise<string[]> {
+  const adapter = adapterFor(kind);
+  if (!adapter.queueOp) return [];
+  const fh = await open(path, "r");
+  try {
+    // Never more than `scanBytes`: a row cut by the window's start (an image's data can run to megabytes) is skipped.
+    const from = Math.max(0, end - scanBytes);
+    const buf = Buffer.alloc(end - from);
+    const { bytesRead } = await fh.read(buf, 0, buf.length, from);
+    const lines = buf.subarray(0, bytesRead).toString("utf8").split("\n");
+    if (from > 0) lines.shift();
+    const ops: QueueOp[] = [];
+    for (const line of lines) {
+      if (!line.includes('"queue-operation"')) continue;
+      const op = adapter.queueOp(parseRow(line));
+      if (op) ops.push(op);
+    }
+    return foldQueue([], ops);
+  } finally {
+    await fh.close();
+  }
 }
 
 /** How far back an around page looks for the call of a result it holds: a long-running call can be far behind its result. */

@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Aditya Wirya Darma. Additional terms: see NOTICE.
 
 import type { Card, CardOption, ConvItem, Live, StepResult } from "../../shared/conversation";
-import type { ConvAdapter, KeyPlan } from "./adapter";
+import type { ConvAdapter, KeyPlan, QueueOp } from "./adapter";
 import { afterHeader, clip, inputText, peerOf, plain, stepDetail, stepSummary, textOf } from "./items";
 import {
   allDim, arrowsTo, beforeImages, blank, block, cardOption, findRow, findRowBack, fingerprint, footerOf, highlighted, indentOf, isRule, lastFilled, lasting, nextFilled,
@@ -80,6 +80,21 @@ function imageSource(b: any): string[] {
   return m ? [m[1]!] : [];
 }
 
+/**
+ * The queue's rows (measured on 2.1.340): `enqueue` with the words as typed, image tokens and all; `dequeue`, the
+ * oldest taken as the next turn, no words; `remove` with the words, taken into the turn going on
+ * (`absorbed_mid_turn`) or otherwise out of the queue.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function queueOp(row: any): QueueOp | null {
+  if (!row || typeof row !== "object" || row.type !== "queue-operation") return null;
+  if (row.operation === "dequeue") return { op: "take" };
+  if (typeof row.content !== "string") return null;
+  if (row.operation === "enqueue") return { op: "add", text: row.content };
+  if (row.operation === "remove") return { op: "drop", text: row.content };
+  return null;
+}
+
 // Rows are whatever the agent wrote: read loosely, never throw.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function rowItems(row: any): Out {
@@ -91,8 +106,16 @@ function rowItems(row: any): Out {
     if (row.type === "attachment") {
       const a = row.attachment;
       // Not on `isMeta`, which a room's message queued mid-turn carries too.
-      if (a?.type !== "queued_command" || typeof a.prompt !== "string" || a.commandMode === "task-notification") return [];
-      return said(uuid, at, a.prompt, true);
+      if (a?.type !== "queued_command" || a.commandMode === "task-notification") return [];
+      // With images the prompt is its blocks: the words (image tokens and all), then each image's data.
+      const blocks: unknown[] | null = Array.isArray(a.prompt) ? a.prompt : null;
+      const text = typeof a.prompt === "string" ? a.prompt
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        : blocks ? blocks.flatMap((b: any) => (b?.type === "text" && typeof b.text === "string" ? [b.text] : [])).join("\n") : null;
+      if (text === null) return [];
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const images = blocks ? blocks.filter((b: any) => b?.type === "image").length : 0;
+      return said(uuid, at, text, true).map((it) => (it.kind === "you" && images > 0 ? { ...it, images } : it));
     }
     const content = row.message?.content;
     if (row.type === "user") {
@@ -796,6 +819,7 @@ function live(ansi: string): Live | null {
 export const claudeAdapter: ConvAdapter = {
   kind: "claude",
   rowItems,
+  queueOp,
   readPane,
   live,
   keysFor,

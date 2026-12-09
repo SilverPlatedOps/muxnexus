@@ -167,7 +167,8 @@ export const squeezed = (text: string): string => text.replace(/[\s❯›]/gu, "
 export function beforeImages(shown: string, images: number): string | null {
   let rest = shown.trimEnd();
   for (let i = 0; i < images; i++) {
-    const m = /\[Image #\d+\]$/u.exec(rest);
+    // A token the prompt wrapped at its space reads `[Image` and `#1]` on two rows.
+    const m = /\[Image\s+#\d+\]$/u.exec(rest);
     if (!m) return null;
     rest = rest.slice(0, m.index).trimEnd();
   }

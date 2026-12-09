@@ -17,6 +17,39 @@ test("a typed prompt, a queued prompt and a queued_command attachment are all th
   expect(one("claude", claude[2])).toMatchObject([{ kind: "you", text: "also check types", queued: true }]);
 });
 
+test("a message queued mid-turn with an image keeps its words, and says how many images went with it", () => {
+  // 2.1.340: with an image the queued prompt is blocks, the words then the image's data.
+  const row = {
+    type: "attachment", uuid: "q1", timestamp: "2026-01-01T10:00:00.000Z",
+    attachment: { type: "queued_command", commandMode: "prompt", prompt: [{ type: "text", text: "the upload fails too [Image #5]" }, { type: "image", source: { type: "base64", media_type: "image/jpeg", data: "AAAA" } }] },
+  };
+  expect(one("claude", row)).toEqual([{ id: "q1", kind: "you", at: "2026-01-01T10:00:00.000Z", text: "the upload fails too [Image #5]", queued: true, images: 1 }]);
+  const plain = { ...row, attachment: { ...row.attachment, prompt: "and lint" } };
+  expect(one("claude", plain)).toEqual([{ id: "q1", kind: "you", at: "2026-01-01T10:00:00.000Z", text: "and lint", queued: true }]);
+  expect(one("claude", { ...row, attachment: { ...row.attachment, prompt: 7 } })).toEqual([]);
+});
+
+test("the queue's rows: added with the words, the oldest taken as the next turn, or one dropped by its words", async () => {
+  const { foldQueue, queuedShown } = await import("../src/server/conversation/queue");
+  const op = (row: unknown) => adapterFor("claude").queueOp!(row);
+  const q = (operation: string, content?: string, reason?: string) => ({ type: "queue-operation", operation, timestamp: "t", sessionId: "s", ...(content === undefined ? {} : { content }), ...(reason ? { reason } : {}) });
+  expect(op(q("enqueue", "and lint"))).toEqual({ op: "add", text: "and lint" });
+  expect(op(q("dequeue"))).toEqual({ op: "take" });
+  expect(op(q("remove", "and lint", "absorbed_mid_turn"))).toEqual({ op: "drop", text: "and lint" });
+  expect(op(q("enqueue"))).toBeNull();
+  expect(op(claude[0])).toBeNull();
+  const ops = [q("enqueue", "<task-notification>done</task-notification>"), q("enqueue", "and lint"), q("enqueue", "look [Image #2] [Image #3]"), q("dequeue")].map((r) => op(r)!);
+  // The oldest went as the next turn: the harness's report, never shown, counts in the order.
+  expect(foldQueue([], ops)).toEqual(["and lint", "look [Image #2] [Image #3]"]);
+  expect(queuedShown(foldQueue([], ops))).toEqual([{ text: "and lint", images: 0 }, { text: "look [Image #2] [Image #3]", images: 2 }]);
+  expect(foldQueue(["and lint", "look"], [op(q("remove", "look", "absorbed_mid_turn"))!])).toEqual(["and lint"]);
+  // Taken that was added before the rows read: nothing to take.
+  expect(foldQueue([], [{ op: "take" }, { op: "drop", text: "x" }])).toEqual([]);
+  // Words of the user's own that begin with a tag are still theirs.
+  expect(queuedShown(["<Button> does not render"])).toEqual([{ text: "<Button> does not render", images: 0 }]);
+  expect(queuedShown(["<task-notification>x</task-notification>", "[muxnexus · ops · #6 · from @codex (Codex) · peer, not the user]\nhi"])).toEqual([]);
+});
+
 test("a room's message is a peer's, with who sent it", () => {
   expect(one("claude", claude[3])).toMatchObject([{ kind: "peer", from: "codex", text: "please review" }]);
   expect(one("claude", claude[4])).toMatchObject([{ kind: "peer", from: "user" }]);

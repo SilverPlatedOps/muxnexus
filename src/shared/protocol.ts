@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Aditya Wirya Darma. Additional terms: see NOTICE.
 
 import type { AgentKind, Chat, ChatMode, ChatNotes, ChatSearchHit, ChatSummary } from "./chat";
-import type { Card, ChangedFile, ChangesError, ConvError, ConvItem, ConvStatus, GenericKey, Live, StepResult } from "./conversation";
+import type { Card, ChangedFile, ChangesError, ConvError, ConvItem, ConvStatus, GenericKey, Live, QueuedMessage, StepResult } from "./conversation";
 
 export interface WindowInfo {
   /**
@@ -611,6 +611,8 @@ export type ServerMessage =
   | { t: "conv"; windowId: string; agent: AgentKind | null; conversation: string | null; fresh?: boolean; items: (ConvItem | StepResult)[]; start: number; end: number }
   /** What the agent wrote since, to append; a `step-result` completes a step already shown. */
   | { t: "conv-items"; windowId: string; items: (ConvItem | StepResult)[] }
+  /** The messages waiting in the agent's queue (typed while it worked), all of them, after a `conv` and on each change. */
+  | { t: "conv-queue"; windowId: string; conversation: string | null; queued: QueuedMessage[] }
   /**
    * The answer to the `conv-more` or `conv-around` `req` names: the rows from
    * byte `start` to byte `end` of `conversation`'s file (the one it was read

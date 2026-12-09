@@ -7,7 +7,8 @@
  */
 
 export type ConvItem =
-  | { id: string; kind: "you"; at: string; text: string; queued?: boolean }
+  /** `images`: how many went with a message queued mid-turn, which keeps them in itself rather than by path. */
+  | { id: string; kind: "you"; at: string; text: string; queued?: boolean; images?: number }
   | { id: string; kind: "peer"; at: string; text: string; from: string }
   | { id: string; kind: "agent"; at: string; text: string }
   /** `detail`: what the agent said the step is for, in its own words (a command's description), shown in place of `summary`. */
@@ -66,6 +67,9 @@ export interface Card {
  * it): whether it is thinking, its own count of the turn's seconds and of the tokens written (as drawn: `240`,
  * `1.2k`), and the last few rows of what it is drawing now, wraps joined. Any of it may be missing.
  */
+/** A message waiting in the agent's queue, typed while it worked: its words, image tokens and all, and how many images. */
+export interface QueuedMessage { text: string; images: number }
+
 export interface Live {
   phase: "thinking" | "working";
   elapsed?: number;

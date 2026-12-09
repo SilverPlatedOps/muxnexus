@@ -580,3 +580,20 @@ test("times as a messenger shows them", async () => {
   expect(dayLabel("2026-12-07", now)).toBe("Mon 7 Dec");
   expect(dayLabel("2025-12-07", now)).toBe("Sun 7 Dec 2025");
 });
+
+test("the queue shows only what no bubble on this page stands for, with the images that went with it", async () => {
+  const { queuedOnly, queuedTag } = await import("../src/client/conversation/model");
+  const queued = [{ text: "run the tests [Image #3]", images: 1 }, { text: "typed at the desk", images: 0 }];
+  // Sent from here with an image: its bubble stands for it; the desk's has none.
+  expect(queuedOnly(queued, [out({ files: 1 })])).toEqual([{ text: "typed at the desk", images: 0 }]);
+  // A page reloaded since keeps no bubble: the queue shows both.
+  expect(queuedOnly(queued, [])).toEqual(queued);
+  // A slash command, files alone, or words that only begin a queued message stand for none of them.
+  expect(queuedOnly(queued, [out({ text: "/model haiku" }), out({ text: "", files: 2 }), out({ text: "typed" })])).toEqual(queued);
+  // Images alone stand for a queued message of image tokens alone; a file's path follows the words on a line of its own.
+  expect(queuedOnly([{ text: "[Image #4] [Image #5]", images: 2 }], [out({ text: "", files: 2 })])).toEqual([]);
+  expect(queuedOnly([{ text: "run the tests\n/srv/a.log", images: 0 }], [out({ files: 1 })])).toEqual([]);
+  expect(queuedTag(0)).toBe("queued");
+  expect(queuedTag(1)).toBe("queued · 1 image");
+  expect(queuedTag(3)).toBe("queued · 3 images");
+});

@@ -1202,6 +1202,7 @@ body.conv-mode #term-shell { display: none; }
 /* The account picker. A modal rather than a popover under the tab: it carries
    the quota rows, which are as wide as the sidebar's, and the choice is worth
    the terminal going quiet behind it. */
+/* Kept clear of the status bar, the notch and the home indicator (a page on a phone's home screen runs under them). */
 .modal-back {
   position: fixed;
   inset: 0;
@@ -1209,12 +1210,17 @@ body.conv-mode #term-shell { display: none; }
   display: flex;
   align-items: center;
   justify-content: center;
+  padding: calc(var(--safe-top) + 16px) calc(var(--safe-right) + 16px) calc(var(--safe-bottom) + 16px) calc(var(--safe-left) + 16px);
   background: var(--scrim, rgba(0, 0, 0, 0.45));
 }
 
+/* Taller than the room left, a dialog scrolls inside (Settings, New agent, Move). */
 .move {
   width: 460px;
-  max-width: calc(100vw - 32px);
+  max-width: 100%;
+  max-height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 14px 16px 12px;
   background: var(--panel);
   border: 1px solid var(--edge);
@@ -1279,7 +1285,7 @@ body.conv-mode #term-shell { display: none; }
    scrolls rather than running off a short phone screen: measured against the
    backdrop, which is the visible screen, not 100vh, which a phone's browser
    counts as if its bars were hidden. */
-.display { width: 360px; max-height: calc(100% - 32px); overflow-y: auto; }
+.display { width: 360px; }
 .display-row {
   display: flex;
   align-items: center;
@@ -2133,10 +2139,13 @@ button.chat-name:hover { text-decoration: underline dotted var(--muted); text-un
 .chat-markdown pre { overflow: auto; margin: 0; padding: 12px; white-space: pre; }
 .chat-markdown pre code { background: none; border: 0; padding: 0; font-size: 12px; line-height: 1.6; }
 .chat-markdown blockquote { margin: 8px 0; border-left: 2px solid var(--edge); padding: 4px 12px; color: var(--muted); }
-.chat-table-wrap { max-width: 100%; overflow-x: auto; margin: 8px 0 12px; }
-.chat-markdown table { border-collapse: collapse; font-size: 12px; width: 100%; }
-.chat-markdown :is(th,td) { border: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; }
-.chat-markdown th { background: var(--group); color: var(--fg-strong); }
+/* A table breaks only between words: the message's break-anywhere would squeeze each column to one letter
+   ("Severity" down the cell). Too wide for the message, it scrolls sideways instead. */
+.chat-table-wrap { max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; margin: 8px 0 12px; }
+.chat-markdown table { border-collapse: collapse; font-size: 12px; width: auto; min-width: 100%; }
+.chat-markdown :is(th,td) { border: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; overflow-wrap: normal; word-break: normal; }
+.chat-markdown :is(th,td) code { overflow-wrap: normal; word-break: normal; }
+.chat-markdown th { background: var(--group); color: var(--fg-strong); white-space: nowrap; }
 .chat-markdown hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
 .chat-long > summary { color: var(--muted); cursor: pointer; padding: 4px 0; }
 .chat-long[open] > summary { margin-bottom: 8px; }
@@ -2426,7 +2435,8 @@ button.chat-name:hover { text-decoration: underline dotted var(--muted); text-un
 .chat-set-confirm > div { flex: 0 0 100%; }
 
 /* ---- New agent (new-agent.ts): one form for every way to start something ---- */
-.new-agent { width: min(520px, calc(100vw - 32px)); }
+/* Its folder list hangs over the fields below and would be cut by the dialog's scroll; it fits a phone (438px). */
+.new-agent { width: min(520px, calc(100vw - 32px)); overflow-y: visible; }
 .na-field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
 .na-label { color: var(--dim); font-size: 11px; }
 .na-input { height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--well); color: var(--fg-strong); font: 12.5px var(--mono); }
