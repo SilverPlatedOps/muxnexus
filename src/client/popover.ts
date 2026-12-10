@@ -53,6 +53,9 @@ function safeInsets(): Insets {
 export function placeAt(box: HTMLElement, at: Anchor): void {
   const safe = safeInsets();
   box.style.maxHeight = `${Math.max(120, innerHeight - safe.top - safe.bottom - 2 * MARGIN)}px`;
+  // Measured from the corner: a fixed box placed before is only as wide as the room right of where it was.
+  box.style.left = "0px";
+  box.style.top = "0px";
   const r = at instanceof HTMLElement ? at.getBoundingClientRect() : { x: at.x, y: at.y, width: 0, height: 0 };
   const p = placeMenu({ x: r.x, y: r.y, w: r.width, h: r.height }, { w: box.offsetWidth, h: box.offsetHeight }, { w: innerWidth, h: innerHeight }, safe);
   box.style.left = `${p.x}px`;
