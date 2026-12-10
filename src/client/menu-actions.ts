@@ -43,6 +43,8 @@ export interface MenuHost {
   attach(session: string): void;
   /** Show this tab in the beside pane (tabs of the workspace on screen only). */
   openBeside(windowId: string): void;
+  /** False where a second pane can never show (a phone, the conversation view): Open beside isn't offered. */
+  canSplit(): boolean;
   openNote(session: string, windowId: string): void;
   startChat(windowId: string): void;
   changeAccount(session: string, windowId: string): void;
@@ -68,7 +70,7 @@ export function createMenuActions(host: MenuHost) {
     const current = host.current() === s.name && (isWorkspace || w.active);
     const kind = kindOf(w);
     const label = sessionLabel(s);
-    const beside: true | string = host.current() === s.name && w.active ? "It's the tab on screen" : !host.current() ? "Open a workspace first" : true;
+    const beside: true | string | false = !host.canSplit() ? false : host.current() === s.name && w.active ? "It's the tab on screen" : !host.current() ? "Open a workspace first" : true;
     return {
       name: isWorkspace ? editableName(label) : tabLabel(w),
       kind,
@@ -138,14 +140,26 @@ export function createMenuActions(host: MenuHost) {
   }
 
   return {
+    /** What a menu about the workspace `name` is headed with: the agent when it has one tab, else the workspace. */
+    heading(name: string): { title: string; sub: string } {
+      const s = find(name);
+      if (!s || s.windows.length === 0) return { title: name, sub: "" };
+      if (s.windows.length === 1) {
+        const m = agentMenu(target(s, s.windows[0]!, true));
+        return { title: m.title, sub: m.sub };
+      }
+      return { title: editableName(sessionLabel(s)), sub: `Workspace · ${s.windows.length} tabs` };
+    },
     /** A sidebar row or the title bar: the agent when there's one tab, else the workspace. `extra`: items put first. */
-    session(name: string, at: Anchor, extra?: MenuExtra) {
+    session(name: string, at: Anchor, extra?: MenuExtra, omit: MenuAction[] = []) {
       const s = find(name);
       if (!s || s.windows.length === 0) return;
       if (s.windows.length === 1) {
         const w = s.windows[0]!;
         const pick = agentPick(s, w, true, at);
-        openMenu(at, withExtra(agentMenu(target(s, w, true)), extra), (action) => { if (!tookIt(extra, action)) pick(action); });
+        const own = agentMenu(target(s, w, true));
+        const menu = { ...own, sections: own.sections.map((x) => x.filter((i) => !omit.includes(i.action))).filter((x) => x.length > 0) };
+        openMenu(at, withExtra(menu, extra), (action) => { if (!tookIt(extra, action)) pick(action); });
         return;
       }
       const label = sessionLabel(s);

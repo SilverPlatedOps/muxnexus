@@ -69,6 +69,9 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
   return e;
 }
 
+/** A pointer that hovers (a mouse, a trackpad): where a keyboard or mouse shortcut means something. */
+const hovers = (): boolean => matchMedia("(hover: hover)").matches;
+
 let closeOpen: (() => void) | null = null;
 /** The button whose menu a pointerdown on it just closed: its click must not reopen it. */
 let justClosed: { el: HTMLElement; at: number } | null = null;
@@ -127,12 +130,16 @@ export function openMenu(at: Anchor, menu: Menu, pick: Pick): () => void {
     const b = el("button", `pop-item${item.danger ? " danger" : ""}${depth ? " child" : ""}`);
     b.type = "button";
     b.setAttribute("role", "menuitem");
-    b.append(el("span", "pop-label", item.label));
+    const label = el("span", "pop-label", item.label);
+    b.append(label);
     if (item.children) b.append(el("span", "pop-hint", "›"));
     else if (item.hint) b.append(el("span", "pop-hint", item.hint));
+    else if (item.keys && hovers()) b.append(el("span", "pop-hint", item.keys));
     if (item.disabled) {
       b.setAttribute("aria-disabled", "true");
-      b.title = item.disabled;
+      // Said under the label: a tooltip never shows to a finger.
+      label.append(el("span", "pop-why", item.disabled));
+      b.classList.add("why");
     }
     b.onclick = (e) => {
       e.stopPropagation();
@@ -208,6 +215,29 @@ export function openMenu(at: Anchor, menu: Menu, pick: Pick): () => void {
   closeOpen = close;
   items()[0]?.focus();
   return close;
+}
+
+/**
+ * A finger held still on `target` for a moment opens `open(at)`: the touch way to a message's menu, where there is
+ * no right-click and no hover. The tap that ends the press does nothing else.
+ */
+export function onLongPress(target: HTMLElement, open: (at: { x: number; y: number }) => void, ms = 450): void {
+  let press: { timer: ReturnType<typeof setTimeout>; x: number; y: number } | null = null;
+  let swallow = false;
+  const cancel = () => { if (press) clearTimeout(press.timer); press = null; };
+  target.addEventListener("pointerdown", (e) => {
+    swallow = false;
+    cancel();
+    // A link or a button keeps its own tap.
+    if (e.pointerType !== "touch" || !e.isPrimary || (e.target as Element).closest?.("a, button, input, textarea, summary")) return;
+    const at = { x: e.clientX, y: e.clientY };
+    press = { x: at.x, y: at.y, timer: setTimeout(() => { press = null; swallow = true; navigator.vibrate?.(10); open(at); }, ms) };
+  });
+  target.addEventListener("pointermove", (e) => { if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 10) cancel(); });
+  for (const type of ["pointerup", "pointercancel"]) target.addEventListener(type, cancel);
+  target.addEventListener("click", (e) => { if (!swallow) return; swallow = false; e.preventDefault(); e.stopPropagation(); }, true);
+  // A phone that also says contextmenu on a long press: the press's menu is already up.
+  target.addEventListener("contextmenu", (e) => { if (swallow) { e.preventDefault(); e.stopImmediatePropagation(); } });
 }
 
 /** Right-click on `target` opens `open(pointer)` instead of the browser's menu. */

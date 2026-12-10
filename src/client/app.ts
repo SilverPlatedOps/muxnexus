@@ -7,7 +7,7 @@ import { openNewAgent, type NewAgentHandle } from "./new-agent";
 import { knownFolders } from "./chat/model";
 import { createMenuActions, kindOf, type MenuExtra } from "./menu-actions";
 import type { MenuAction } from "./menus";
-import { onContextMenu } from "./popover";
+import { onContextMenu, openMenu } from "./popover";
 import { createTabs } from "./tabs";
 import { openMove, targets } from "./move";
 import { Connection } from "./socket";
@@ -663,6 +663,7 @@ const menus = createMenuActions({
   send: (m) => { if (convMode && m.t === "select-window") openWindow(m.session, m.id); else conn.send(m); },
   attach,
   openBeside,
+  canSplit: () => !onPhone() && !convMode,
   openNote: (session, id) => {
     if (session === current) return tabsOpenNote(id);
     // Another workspace: go there, show the tab, and the note follows it.
@@ -685,10 +686,25 @@ const menus = createMenuActions({
 });
 
 const topMenu = document.getElementById("top-menu") as HTMLButtonElement;
-// On a phone the conversation's own header row is folded into this one: its items lead this menu.
+/**
+ * The agent's one ⋯, at every width. Over a conversation it holds what is used all day (Note, Changes, Links, Screen)
+ * and Details…, the agent's own menu: its view, notifications, name, group, account, archive and kill. Over a
+ * terminal it is that menu straight away.
+ */
 topMenu.onclick = () => {
-  if (current) menus.session(current, topMenu, withViewSwitch(convView && onPhone() && !chatting() ? convView.tools() : undefined));
+  if (!current) return;
+  const session = current;
+  const tools = convView && !chatting() ? convView.tools() : undefined;
+  // Note is the first of the tools: Details leaves it out.
+  const details = (omit: MenuAction[] = []) => menus.session(session, topMenu, withViewSwitch(undefined), omit);
+  if (!tools || tools.items.length === 0) return details();
+  const head = menus.heading(session);
+  openMenu(topMenu, { ...head, sections: [tools.items, [{ action: "details", label: "Details…", hint: "name, group, account" }]] }, (action) => {
+    if (action === "details") details(["note"]);
+    else tools.pick(action);
+  });
 };
+(document.getElementById("top-find") as HTMLButtonElement).onclick = () => convView?.find();
 
 /** The title bar's switch to the other view, first, wherever chat is in use on this device (`offersViewSwitch`). */
 function withViewSwitch(tools: MenuExtra | undefined): MenuExtra | undefined {

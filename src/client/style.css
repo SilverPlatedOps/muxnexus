@@ -2264,6 +2264,11 @@ button.chat-name:hover { text-decoration: underline dotted var(--muted); text-un
 .chat-message .chat-handoff-action { margin: 2px 0 0 -6px; padding: 1px 6px; opacity: 0; transition: opacity .12s; }
 .chat-message:hover .chat-handoff-action, .chat-message:focus-within .chat-handoff-action { opacity: 1; }
 @media (prefers-reduced-motion: reduce) { .chat-message .chat-handoff-action { transition: none; } }
+/* Touch has no hover: the hidden buttons would still hold a row between the name and the text. A long press offers them. */
+@media (any-hover: none) {
+  .chat-message .chat-handoff-action { display: none; }
+  .chat-line { -webkit-touch-callout: none; }
+}
 /* Prose reads in a proportional face; code, commands and handles stay monospace. */
 .chat-body > .chat-markdown, .chat-long > .chat-markdown { font: 13.5px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; }
 .chat-body .chat-markdown :is(code, pre, .chat-code) { font-family: var(--mono); }
@@ -2380,6 +2385,8 @@ button.chat-name:hover { text-decoration: underline dotted var(--muted); text-un
 .pop-item[aria-disabled="true"]:hover { background: transparent; }
 .pop-item.child { padding-left: 24px; }
 .pop-label { flex: 1; }
+.pop-why { display: block; color: var(--dim); font-size: 11px; line-height: 1.35; }
+.pop-item.why { height: auto; min-height: 30px; padding-block: 5px; }
 .pop-hint { color: var(--dim); font-size: 11px; }
 .pop-confirm { margin: 2px 0; padding: 8px 10px; border-radius: 6px; background: color-mix(in oklab, var(--red) 16%, var(--panel)); }
 .pop-confirm-text { color: var(--fg-strong); line-height: 1.45; }
@@ -2846,6 +2853,7 @@ select.na-input:disabled { color: var(--dim); }
 
 /* A finger's menu rows, here as everywhere the conversation view opens one. */
 body.conv-mode .pop-item { height: 44px; }
+body.conv-mode .pop-item.why { height: auto; min-height: 44px; }
 /* The tab strip, reused as the conversation's tab chips: a finger's height too. The
    active tab is told by its surface, so it no longer grows over the strip. */
 body.conv-mode #tabs { height: 44px; }
@@ -2876,10 +2884,13 @@ body.conv-mode .tab-new { margin-bottom: 0; }
 /* The page is as tall as what is visible (app.ts): with a phone's keyboard up, the text box sits right above it. */
 body.conv-mode { height: var(--app-height, 100%); }
 
+/* A phone's drawer is closed with its ✕: the desktop's hide-sidebar button has no use there. */
+@media (max-width: 720px) { #collapse { display: none; } }
+
 /* A phone's conversation view has one header row: the conversation's own (state, Next waiting, its menu) folds into
-   the title bar. Next waiting moves up beside the menu, whose list its items now lead (app.ts), Note among them.
+   the title bar. Next waiting and Find move up beside the menu, which opens the conversation's tools (app.ts).
    The tab's state stays on the title bar's and the tabs' marks. Text gets more of the width: narrower gutters. */
-#top-next { display: none; }
+#top-next, #top-find { display: none; }
 #top-next:disabled { color: var(--faint); cursor: default; }
 /* How many others wait on the user, as the conversation's own row said: on the corner of ▷. */
 #top-next { position: relative; }
@@ -2892,6 +2903,7 @@ body.conv-mode { height: var(--app-height, 100%); }
   body.conv-mode .conv-head, body.conv-mode #note-btn { display: none; }
   .conv-info { padding: 0 10px; }
   body.conv-mode #top-next { display: flex; margin-left: auto; }
+  body.conv-mode #top-find { display: flex; }
   .conv-body { padding: 8px 10px 12px; }
   .conv-slot { padding-left: 8px; padding-right: 8px; }
   .conv-bubble { padding: 8px 10px; }

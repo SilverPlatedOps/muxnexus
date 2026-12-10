@@ -57,3 +57,13 @@ test("workspace, group and chat menus", () => {
   expect(labels(archived)).toEqual([["Chat notes", "Settings"], ["Rename…"], ["Reopen"], ["Delete…"]]);
   expect(archived.sections.at(-1)![0]).toMatchObject({ option: "Also shut down claude1", confirmLabel: "Delete", confirm: 'Delete "old" for good? Its messages go. Its agents keep running.' });
 });
+
+test("Open beside is left out where it can never work; shortcuts are keys, shown only to a hovering pointer", () => {
+  const phone = agentMenu({ ...elf, beside: false });
+  expect(phone.sections.flat().some((i) => i.action === "open-beside")).toBe(false);
+  expect(labels(phone)[0]).toEqual(["Note"]);
+  const items = agentMenu(elf).sections.flat();
+  expect(items.find((i) => i.action === "note")).toMatchObject({ keys: "⌘⇧E" });
+  expect(items.find((i) => i.action === "note")!.hint).toBeUndefined();
+  expect(items.find((i) => i.action === "rename")).toMatchObject({ keys: "dbl-click" });
+});

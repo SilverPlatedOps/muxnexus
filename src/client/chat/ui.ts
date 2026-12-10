@@ -36,7 +36,8 @@ import {
 } from "./model";
 import { inlineEdit } from "../inline-edit";
 import { chatMenu, memberMenu, type AgentTarget, type MenuAction } from "../menus";
-import { onContextMenu, openMenu, placeAt, type Anchor } from "../popover";
+import { onContextMenu, onLongPress, openMenu, placeAt, type Anchor } from "../popover";
+import { copyText } from "../copy";
 import { openPicker } from "./picker";
 import { renderMarkdown } from "./markdown";
 import { createChatNotes } from "./notes";
@@ -668,6 +669,24 @@ export function createChatUI(els: ChatEls, host: ChatHost) {
         context.handoff(excerpt, `Message #${r.id} from ${r.from}`);
       };
       whoCol.append(who, reply, handoff);
+      // Touch has no hover to show Reply and Hand off: a held (or right-clicked) message offers them, with Copy.
+      const messageMenu = (at: { x: number; y: number }) => {
+        openMenu(at, { title: r.me ? "Your message" : `From @${r.from}`, sub: `#${r.id}`, sections: [
+          [{ action: "msg-reply", label: "Reply" }, { action: "msg-copy", label: "Copy" }],
+          [{ action: "msg-handoff", label: "Hand off…" }],
+        ] }, (action) => {
+          if (action === "msg-reply") startReply(r.id, r.from);
+          else if (action === "msg-copy") void copyText(r.text).then((ok) => host.toast(ok ? "Copied" : "Couldn't copy"));
+          else if (action === "msg-handoff") handoff.click();
+        });
+      };
+      onLongPress(line, messageMenu);
+      // A desk's right-click, and an iPad with a trackpad, where the buttons are on hover anyway.
+      line.addEventListener("contextmenu", (e) => {
+        if ((e.target as Element).closest("a") || window.getSelection()?.toString()) return;
+        e.preventDefault();
+        messageMenu({ x: e.clientX, y: e.clientY });
+      });
       if (r.replyTo) {
         const q = r.replyTo;
         const quote = btn("chat-reply-quote", "", `Go to #${q.id}`);

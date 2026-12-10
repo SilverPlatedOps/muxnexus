@@ -8,7 +8,8 @@
  *
  * Order, every menu: open · look · do · name & place · put away · destroy.
  * Something that can't apply to an agent's kind is disabled with its reason,
- * not hidden, so the list keeps its shape.
+ * not hidden, so the list keeps its shape -- except what can never work on this
+ * device or in this view (Open beside on a phone, or in the conversation view).
  */
 
 export type MenuAction =
@@ -20,16 +21,18 @@ export type MenuAction =
   // The conversation view's menu (conversation/view.ts).
   | "screen" | "links" | "search" | "changes"
   // The title bar's switch between the conversation and the terminal (app.ts), and this device's notifications.
-  | "switch-view" | "notify"
+  | "switch-view" | "notify" | "details"
   // A message's own actions in the conversation view (long-press, or right-click at a desk).
-  | "msg-copy" | "msg-reply" | "msg-select" | "msg-share" | "msg-copy-link" | "msg-copy-output";
+  | "msg-copy" | "msg-reply" | "msg-select" | "msg-share" | "msg-copy-link" | "msg-copy-output" | "msg-handoff";
 
 export interface MenuItem {
   action: MenuAction;
   label: string;
   hint?: string;
+  /** A keyboard or mouse shortcut (⌘⇧E, dbl-click): shown only where there is a pointer that hovers. */
+  keys?: string;
   danger?: boolean;
-  /** Why it can't be used here: shown as its tooltip. */
+  /** Why it can't be used here: shown under its label, since a finger has no tooltip. */
   disabled?: string;
   /** A submenu (New tab ›). */
   children?: MenuItem[];
@@ -58,8 +61,8 @@ export interface AgentTarget {
   isWorkspace: boolean;
   current: boolean;
   archived: boolean;
-  /** True, or why Open beside can't apply. */
-  beside: true | string;
+  /** True, or why Open beside can't apply here; false where it never can (a phone, the conversation view). */
+  beside: true | string | false;
 }
 
 const KIND: Record<AgentKind, string> = { claude: "Claude", codex: "Codex", shell: "Shell" };
@@ -91,15 +94,15 @@ function agentSections(a: AgentTarget, opts: { note: boolean; killExtra?: string
   return sections(
     [
       !a.current && { action: "open", label: "Open" },
-      { action: "open-beside", label: "Open beside", ...(a.beside === true ? {} : { disabled: a.beside }) },
+      a.beside !== false && { action: "open-beside", label: "Open beside", ...(a.beside === true ? {} : { disabled: a.beside }) },
     ],
-    [opts.note && { action: "note", label: "Note", hint: "⌘⇧E" }],
+    [opts.note && { action: "note", label: "Note", keys: "⌘⇧E" }],
     [
       a.isWorkspace && newTab(),
       { action: "start-chat", label: "Start chat with…", ...(a.kind === "shell" ? { disabled: "A shell can't join a chat" } : {}) },
       { action: "change-account", label: "Change account…", ...(account ? { disabled: account } : {}) },
     ],
-    [{ action: "rename", label: "Rename…", hint: "dbl-click" }, a.isWorkspace && { action: "move-group", label: "Move to group…" }],
+    [{ action: "rename", label: "Rename…", keys: "dbl-click" }, a.isWorkspace && { action: "move-group", label: "Move to group…" }],
     [a.isWorkspace && (a.archived ? { action: "unarchive", label: "Unarchive" } : { action: "archive", label: "Archive" })],
     [kill(a, opts.killExtra)],
   );
@@ -119,7 +122,7 @@ export function workspaceMenu(w: { name: string; tabs: number; archived: boolean
     sub: ["Workspace", `${w.tabs} tabs`, w.folder].filter(Boolean).join(" · "),
     sections: sections(
       [newTab()],
-      [{ action: "rename", label: "Rename…", hint: "dbl-click" }, { action: "move-group", label: "Move to group…" }],
+      [{ action: "rename", label: "Rename…", keys: "dbl-click" }, { action: "move-group", label: "Move to group…" }],
       [w.archived ? { action: "unarchive", label: "Unarchive" } : { action: "archive", label: "Archive" }],
       [{ action: "kill-workspace", label: "Kill workspace…", hint: `${w.tabs} tabs`, danger: true, confirm: `Kill ${w.name}? Its ${w.tabs} tabs close.`, confirmLabel: "Kill" }],
     ),
@@ -145,7 +148,7 @@ export function chatMenu(c: { name: string; archived: boolean; current: boolean;
     sections: sections(
       [!c.current && { action: "chat-open", label: "Open" }],
       [{ action: "chat-notes", label: "Chat notes" }, { action: "chat-settings", label: "Settings" }],
-      [{ action: "chat-rename", label: "Rename…", hint: "dbl-click" }],
+      [{ action: "chat-rename", label: "Rename…", keys: "dbl-click" }],
       [c.archived ? { action: "chat-reopen", label: "Reopen" } : { action: "chat-archive", label: "Archive" }],
       [{
         action: "chat-delete", label: "Delete…", danger: true, confirmLabel: "Delete",

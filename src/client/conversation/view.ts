@@ -66,10 +66,12 @@ export interface ConversationView {
    */
   compose(windowId: string, text: string): "composed" | "not-shown" | "nothing-to-send-to";
   /**
-   * The conversation's own menu items (Screen, Links, Search, Note) and what picking one does, for a menu that
-   * stands in for its header's on a phone; `pick` is false for an action that isn't one of them.
+   * The conversation's own tools (Note, Changes, Links, Screen) and what picking one does, for the title bar's ⋯,
+   * the one menu of the agent on screen; `pick` is false for an action that isn't one of them. Find is a button.
    */
   tools(): { items: MenuItem[]; pick(action: MenuAction): boolean };
+  /** Find in the conversation shown: the title bar's Find on a phone, where the conversation's own header is folded away. */
+  find(): void;
 }
 
 /** Claude's models by id, as `/model` takes them, newest family first. */
@@ -160,7 +162,7 @@ const SEND_GIVE_UP_MS = 15_000;
 /** And for each image: the server waits up to this long (its IMAGE_MS) for the agent to take each one. */
 const SEND_PER_IMAGE_MS = 6_000;
 
-const DOTS = '<svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="4" cy="8" r="1.2"></circle><circle cx="8" cy="8" r="1.2"></circle><circle cx="12" cy="8" r="1.2"></circle></svg>';
+const FIND = '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="7" cy="7" r="4.5"></circle><path d="m10.5 10.5 3 3"></path></svg>';
 /** A paperclip: attach a photo or a file. */
 const PAPERCLIP = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.4 11.1l-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"></path></svg>';
 const PLAY = '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 3v10l8-5z"></path></svg>';
@@ -280,11 +282,12 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
   nextBtn.innerHTML = PLAY;
   nextBtn.append(el("span", "conv-next-label", "Next waiting"), nextCount);
   nextBtn.onclick = () => deps.nextWaiting();
-  const menuBtn = button("conv-menu");
-  menuBtn.innerHTML = DOTS;
-  menuBtn.setAttribute("aria-label", "This conversation: Screen, Links, Search, Note");
-  menuBtn.title = "Screen, Links, Search, Note";
-  head.append(state, nextBtn, menuBtn);
+  // Find, one tap: the rest of the conversation's tools are in the title bar's ⋯, the agent's one menu.
+  const findBtn = button("conv-menu");
+  findBtn.innerHTML = FIND;
+  findBtn.setAttribute("aria-label", "Find in this conversation");
+  findBtn.title = "Find in this conversation";
+  head.append(state, nextBtn, findBtn);
 
   /** Where the conversation stands, in a line under the title: model, effort, context, quota, plan. Tapped, the whole. */
   const info = button("conv-info");
@@ -424,10 +427,10 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
   }
 
   const TOOLS: MenuItem[] = [
-    { action: "screen", label: "Screen", hint: "the terminal, read-only" },
+    { action: "note", label: "Note", hint: "this tab's" },
+    { action: "changes", label: "Changes", hint: "uncommitted" },
     { action: "links", label: "Links" },
-    { action: "search", label: "Search" },
-    { action: "changes", label: "Changes", hint: "uncommitted, in its folder" },
+    { action: "screen", label: "Screen", hint: "the terminal, read-only" },
   ];
   /** A pick from the conversation's own items; false for any other action. */
   function pickTool(action: MenuAction): boolean {
@@ -443,16 +446,7 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
     else return false;
     return true;
   }
-  menuBtn.onclick = () => {
-    if (!windowId) return;
-    const w = shownWindow();
-    const s = shownSession();
-    openMenu(menuBtn, {
-      title: w ? tabLabel(w) : "Conversation",
-      sub: s ? sessionLabel(s) : "",
-      sections: [TOOLS, [{ action: "note", label: "Note" }]],
-    }, (action) => { pickTool(action); });
-  };
+  findBtn.onclick = () => { if (windowId) showSearch(); };
 
   function showScreen() {
     // A tab with no agent already shows it: read it again.
@@ -1961,7 +1955,8 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
     },
     tools() {
       // With no tab shown there is nothing for them to act on.
-      return { items: windowId ? [...TOOLS, { action: "note", label: "Note", hint: "this tab's" }] : [], pick: pickTool };
+      return { items: windowId ? TOOLS : [], pick: pickTool };
     },
+    find() { if (windowId) showSearch(); },
   };
 }
