@@ -36,7 +36,7 @@ import {
 } from "./model";
 import { inlineEdit } from "../inline-edit";
 import { chatMenu, memberMenu, type AgentTarget, type MenuAction } from "../menus";
-import { onContextMenu, openMenu, type Anchor } from "../popover";
+import { onContextMenu, openMenu, placeAt, type Anchor } from "../popover";
 import { openPicker } from "./picker";
 import { renderMarkdown } from "./markdown";
 import { createChatNotes } from "./notes";
@@ -145,6 +145,7 @@ export function createChatUI(els: ChatEls, host: ChatHost) {
   let chat: Chat | null = null;
   let agents: Record<string, ChatMemberLive> = {};
   let menu: HTMLElement | null = null;
+  let menuAnchor: HTMLElement | null = null;
 
   // ---- the sidebar tab ------------------------------------------------------
 
@@ -548,7 +549,8 @@ export function createChatUI(els: ChatEls, host: ChatHost) {
     name.onclick = (e) => { if (e.detail === 0) { e.stopPropagation(); renameAt(name, chat!.id, chat!.name); } };
     const mode = chat.mode ? chat.mode[0]!.toUpperCase() + chat.mode.slice(1) : "General";
     const onSettings = detailsOpen && !notesTab;
-    const detailsBtn = btn(`chat-details-toggle${onSettings ? " on" : ""}`, `Settings · ${mode}`, "Name, max agent replies, mode, brief, rounds, members");
+    const detailsBtn = btn(`chat-details-toggle${onSettings ? " on" : ""}`, "Settings", "Name, max agent replies, mode, brief, rounds, members");
+    detailsBtn.append(el("span", "chat-details-mode", ` · ${mode}`));
     detailsBtn.setAttribute("aria-expanded", String(onSettings));
     detailsBtn.setAttribute("aria-controls", details.id);
     detailsBtn.onclick = () => { if (onSettings) setDetails(false); else { setNotesTab(false); setDetails(true); } };
@@ -947,14 +949,14 @@ export function createChatUI(els: ChatEls, host: ChatHost) {
     if (was) return;
     content.classList.add("chat-menu");
     content.dataset.anchor = anchor.className;
-    // Fixed to the page, so a menu opened from the tab strip shows as one opened in the chat does.
-    const r = anchor.getBoundingClientRect();
-    content.style.top = `${r.bottom + 4}px`;
-    content.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - 400))}px`;
+    // Fixed to the page, so a menu opened from the tab strip shows as one opened in the chat does; placed as every
+    // menu is, on screen and clear of a phone's status bar, notch and home indicator.
     document.body.append(content);
+    placeAt(content, anchor);
     menu = content;
+    menuAnchor = anchor;
   }
-  function closeMenu() { menu?.remove(); menu = null; }
+  function closeMenu() { menu?.remove(); menu = null; menuAnchor = null; }
 
   /** A one-field form in place of the open menu: no native dialogs, which iPad Safari draws badly. */
   function ask(label: string, value: string, done: (v: string) => void, type: "text" | "number" = "text") {
@@ -971,6 +973,8 @@ export function createChatUI(els: ChatEls, host: ChatHost) {
     form.onsubmit = (e) => { e.preventDefault(); done(i.value); closeMenu(); };
     i.addEventListener("keydown", (e) => { e.stopPropagation(); if (e.key === "Escape") closeMenu(); });
     menu.replaceChildren(form);
+    // Placed again now that it holds the field: wider than the menu it replaced.
+    if (menuAnchor) placeAt(menu, menuAnchor);
     i.focus();
     i.select();
   }

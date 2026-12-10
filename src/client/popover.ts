@@ -46,6 +46,19 @@ function safeInsets(): Insets {
   return insets;
 }
 
+/**
+ * Puts a menu already in the page at its button, or at the pointer: on screen, clear of the status bar, notch and
+ * home indicator, and no taller than the room between them (what is more scrolls inside it).
+ */
+export function placeAt(box: HTMLElement, at: Anchor): void {
+  const safe = safeInsets();
+  box.style.maxHeight = `${Math.max(120, innerHeight - safe.top - safe.bottom - 2 * MARGIN)}px`;
+  const r = at instanceof HTMLElement ? at.getBoundingClientRect() : { x: at.x, y: at.y, width: 0, height: 0 };
+  const p = placeMenu({ x: r.x, y: r.y, w: r.width, h: r.height }, { w: box.offsetWidth, h: box.offsetHeight }, { w: innerWidth, h: innerHeight }, safe);
+  box.style.left = `${p.x}px`;
+  box.style.top = `${p.y}px`;
+}
+
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
@@ -149,13 +162,7 @@ export function openMenu(at: Anchor, menu: Menu, pick: Pick): () => void {
   });
 
   document.body.append(box);
-  // No taller than the room between the status bar and the home indicator: what is more scrolls inside it.
-  const safe = safeInsets();
-  box.style.maxHeight = `${Math.max(120, innerHeight - safe.top - safe.bottom - 2 * MARGIN)}px`;
-  const r = at instanceof HTMLElement ? at.getBoundingClientRect() : { x: at.x, y: at.y, width: 0, height: 0 };
-  const p = placeMenu({ x: r.x, y: r.y, w: r.width, h: r.height }, { w: box.offsetWidth, h: box.offsetHeight }, { w: innerWidth, h: innerHeight }, safe);
-  box.style.left = `${p.x}px`;
-  box.style.top = `${p.y}px`;
+  placeAt(box, at);
   // The button it hangs from looks pressed; a right-click has no button.
   if (at instanceof HTMLElement) at.classList.add("menu-open");
 
