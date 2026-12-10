@@ -488,28 +488,8 @@ body.has-nudge > #layout { flex: 1 1 0; min-height: 0; height: auto; }
 .usage-reset { grid-column: reset; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--dim); }
 .usage-note { grid-column: kind / -1; color: var(--dim); font-style: italic; }
 .usage-gap { grid-column: 1 / -1; height: 5px; }
-/* Collapsed is the glance: its reset times are the first thing to go when
-   they would leave the bars too short to read. Expanded is where you go for
-   them, so there they stay at every width (below). */
-@container (max-width: 264px) { #usage:not(.expanded) .usage-reset { display: none; } }
-/* Except on an account at its limit, where when it lifts is the news (usage.ts summaryWindow). */
-#usage:not(.expanded) .usage-row.spent .usage-reset { display: block; }
-/* Too narrow for a name column as well, collapsed: the name takes a line of
-   its own above its bar rather than being cut to "pers…" -- or, with badges
-   on, goes, and the badge alone says whose bar it is, keeping the glance one
-   line an account. */
-@container (max-width: 205px) {
-  #usage:not(.expanded) .usage-grid { grid-template-columns: [badge] auto [kind] 22px [meter] minmax(20px, 1fr) [pct] 30px; }
-  #usage:not(.expanded) .usage-name { grid-column: kind / -1; }
-  #usage:not(.expanded) .usage-grid.badged .usage-name.by-badge { display: none; }
-  /* No reset column at all this narrow: the row's hover title says it. */
-  #usage:not(.expanded) .usage-row.spent .usage-reset { display: none; }
-}
 /* Badges off: no badge column, so no empty gap indenting every row. */
 .usage-grid:not(.badged) { grid-template-columns: [name] 54px [kind] 22px [meter] minmax(16px, 1fr) [pct] 30px [reset] auto; }
-@container (max-width: 205px) {
-  #usage:not(.expanded) .usage-grid:not(.badged) { grid-template-columns: [kind] 22px [meter] minmax(20px, 1fr) [pct] 30px; }
-}
 /* Expanded and narrow: each name heads its own bars, and the window's label
    moves under the badge to give the reset time the room. */
 @container (max-width: 249px) {
@@ -526,7 +506,7 @@ body.has-nudge > #layout { flex: 1 1 0; min-height: 0; height: auto; }
   align-items: center;
   gap: 8px;
   width: calc(100% + 12px);
-  height: 22px;
+  min-height: 22px;
   margin: 0 -6px 2px;
   padding: 0 6px;
   border: 0;
@@ -540,6 +520,22 @@ body.has-nudge > #layout { flex: 1 1 0; min-height: 0; height: auto; }
   cursor: pointer;
 }
 .usage-toggle:hover { color: var(--fg); background: var(--hover); }
+.usage-title { flex: none; }
+/* Closed, the header is the glance (usage.ts summary): each account's badge and share, in its bar's colour. A narrow
+   sidebar wraps it rather than cutting a figure off. */
+.usage-summary {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 3px 12px; min-width: 0; padding: 3px 0;
+  font-weight: 500; letter-spacing: 0; text-transform: none;
+}
+/* An item never wider than the line: a long account name (badges off) is cut, not pushed past the sidebar's edge. */
+.usage-sum { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; white-space: nowrap; }
+.usage-sum > :not(.usage-name) { flex: none; }
+.usage-sum .usage-pct { color: var(--fg); }
+.usage-sum .usage-pct.good { color: var(--green); }
+.usage-sum .usage-pct.warning { color: var(--yellow); }
+.usage-sum .usage-pct.critical { color: var(--red); }
+.usage-sum .usage-name { color: var(--dim); }
+.usage-sum.stale { opacity: 0.5; }
 .usage-toggle .chevron { flex: none; display: inline-flex; justify-content: center; width: 13px; transition: transform 120ms ease-out; }
 #usage:not(.expanded) .usage-toggle .chevron { transform: rotate(-90deg); }
 @media (prefers-reduced-motion: reduce) { .usage-toggle .chevron { transition: none; } }
@@ -1146,7 +1142,7 @@ body.conv-mode #term-shell { display: none; }
   #overlay { display: block; position: fixed; inset: 0; z-index: 15; background: var(--scrim, rgba(15, 17, 21, 0.62)); }
   #hamburger { display: flex; width: 44px; height: 44px; margin-left: -10px; }
   #topbar { padding-left: 4px; }
-  #brand .close, #display { display: flex; width: 44px; height: 44px; }
+  #brand .close { display: flex; width: 44px; height: 44px; }
   .row.session { height: 44px; }
   .row-btn { width: 44px; height: 44px; }
   .row { padding-right: 4px; }
@@ -2419,17 +2415,22 @@ button.chat-name:hover { text-decoration: underline dotted var(--muted); text-un
 #crumb:has(#top-solo:not([hidden])) #chip-dot { display: none; }
 
 /* ---- sidebar footer: System and Settings, one click each ---- */
-#side-status { display: flex; flex-direction: column; gap: 1px; padding: 4px 8px 6px; border-top: 1px solid var(--line-soft); }
+/* One row: System's figures take the room, Settings a gear beside them -- its word cut the memory figure short. */
+#side-status { display: flex; gap: 4px; padding: 4px 8px 6px; border-top: 1px solid var(--line-soft); }
+#side-system { flex: 1; min-width: 0; }
 .side-status-row {
   display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 6px; border: 0; border-radius: 5px;
   background: none; color: var(--fg); font: 500 11.5px/1 var(--mono); text-align: left; cursor: pointer;
 }
 .side-status-row:hover { background: var(--hover); }
-.side-status-row .k { width: 62px; flex: none; color: var(--dim); }
+.side-status-row .k { flex: none; color: var(--dim); }
+.side-settings { flex: none; justify-content: center; width: 26px; padding: 0; color: var(--dim); }
+.side-settings:hover { color: var(--fg); }
 .side-status-row .v { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.side-status-row .v.dim { color: var(--dim); }
 #side-system-text[data-pressure="warning"] { color: var(--yellow); }
 #side-system-text[data-pressure="critical"] { color: var(--red); }
+/* A finger's 44px on a phone, as the drawer's other rows. */
+@media (max-width: 720px) { .side-status-row { height: 44px; } .side-settings { width: 44px; } }
 
 /* A tab of a workspace with several, under its row: quieter than the row. */
 .row.win-sub { color: var(--muted); font-size: 12px; }
@@ -2935,6 +2936,12 @@ body.conv-mode { height: var(--app-height, 100%); }
 @media (max-width: 720px) {
   #conv, #tabs:not([hidden]) + #conv { border: 0; border-radius: 0; }
   .conv-head { padding-left: 12px; }
+}
+/* A finger's screen wide enough for the sidebar (an iPad, a phone on its side): the conversation goes to the edges, as on
+   a phone held upright. Its 12px frame and border cost a column of words there; a desk keeps them. */
+@media (pointer: coarse) and (min-width: 721px) {
+  body.conv-mode #wrap { padding: 0; }
+  body.conv-mode #conv, body.conv-mode #tabs:not([hidden]) + #conv { border: 0; border-radius: 0; }
 }
 /* A phone's title bar keeps room for the name: the group it belongs to is in the drawer, a one-tab workspace keeps only
    its status mark beside the name, and its New tab is in the ⋯ menu. */

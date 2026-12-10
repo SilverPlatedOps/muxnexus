@@ -190,27 +190,29 @@ export function meter(percent: number, tone: string = ""): HTMLElement {
  * Draw the panel. An empty list empties the element, so a machine with no
  * Claude and no Codex gets the sidebar it had before this existed.
  *
- * One grid for every account, so the columns line up down the panel. Each
- * account is its badge and name followed by a row per window; the rows are
- * `display: contents`, so their cells sit in the shared columns. When the
- * sidebar is too narrow for a name column, the stylesheet moves the name onto
- * its own line above its bars -- or, collapsed with badges on, leaves only the
- * badge, which is the legend the tabs already wear.
+ * Closed, it is one line, its header: each account's share beside its badge
+ * (`summary`). Open, one grid for every account, so the columns line up down
+ * the panel. Each account is its badge and name followed by a row per window;
+ * the rows are `display: contents`, so their cells sit in the shared columns.
+ * When the sidebar is too narrow for a name column, the stylesheet moves the
+ * name onto its own line above its bars.
  */
 export function renderUsage(root: HTMLElement, sources: UsageSource[], now: number = Date.now()): void {
   root.replaceChildren();
   if (sources.length === 0) return;
   const open = expanded();
   root.classList.toggle("expanded", open);
+  if (!open) {
+    root.append(toggle(root, sources, now, open));
+    return;
+  }
   const grid = el("div", `usage-grid${badgesShown() ? " badged" : ""}`);
   sources.forEach((s, i) => {
     if (i > 0) grid.append(el("div", "usage-gap"));
-    const windows = open ? s.windows : s.windows.length > 0 ? [summaryWindow(s.windows, now)!] : [];
+    const windows = s.windows;
     const stale = s.state !== "ok" ? " stale" : "";
     const head = el("div", `usage-row usage-head${windows.length > 0 ? stale : ""}`);
-    // The badge stands in for the name only beside a bar: "signed out" needs both.
-    const byBadge = windows.length > 0;
-    head.append(...accountBadge(s, sources), el("span", `usage-name${byBadge ? " by-badge" : ""}`, s.label));
+    head.append(...accountBadge(s, sources), el("span", "usage-name", s.label));
     head.title = s.label;
     grid.append(head);
     if (windows.length === 0) {
@@ -220,8 +222,7 @@ export function renderUsage(root: HTMLElement, sources: UsageSource[], now: numb
       return;
     }
     for (const w of windows) {
-      // A row at its limit keeps its reset time at every width: when the account is back is the news.
-      const row = el("div", `usage-row${stale}${spent(w, now) ? " spent" : ""}`);
+      const row = el("div", `usage-row${stale}`);
       row.append(
         el("span", "usage-kind", kindLabel(w.kind)),
         meter(w.percent, windowTone(w)),
@@ -252,14 +253,42 @@ function accountBadge(s: UsageSource, sources: UsageSource[]): HTMLElement[] {
   return [el("span", `pbadge${b.slot === null ? "" : ` p${b.slot}`}`, b.initial)];
 }
 
+/**
+ * The closed panel's line: each account's badge (its name, with badges off) and the share of the window that speaks for
+ * it (`summaryWindow`), coloured as its bar. An account at its limit adds when it lifts, since that is the news; one
+ * with nothing to show says "signed out", or a dash.
+ */
+function summary(sources: UsageSource[], now: number): HTMLElement {
+  const line = el("span", "usage-summary");
+  for (const s of sources) {
+    const w = s.windows.length > 0 ? summaryWindow(s.windows, now) : undefined;
+    const item = el("span", `usage-sum${w && s.state !== "ok" ? " stale" : ""}`);
+    item.append(...(badgesShown() ? accountBadge(s, sources) : [el("span", "usage-name", s.label)]));
+    if (!w) {
+      const out = s.state === "signed-out";
+      item.append(el("span", "usage-note", out ? "signed out" : "–"));
+      item.title = out ? `${s.label}: no valid token — sign in to this account` : `${s.label}: unavailable`;
+    } else {
+      const reset = formatReset(w.resetsAt, now);
+      item.append(el("span", `usage-pct ${windowTone(w)}`, `${Math.round(w.percent)}%`));
+      if (spent(w, now) && reset) item.append(el("span", "usage-reset", reset));
+      item.title = s.state !== "ok" ? `${s.label}: last read ${new Date(s.checkedAt).toLocaleTimeString()}`
+        : `${s.label}: ${kindLabel(w.kind)} ${Math.round(w.percent)}%${spent(w, now) ? " — limit reached" : ""}${reset ? `, resets ${reset}` : ""}`;
+    }
+    line.append(item);
+  }
+  return line;
+}
+
 function toggle(root: HTMLElement, sources: UsageSource[], now: number, open: boolean): HTMLElement {
   const b = document.createElement("button");
   b.type = "button";
   b.className = "usage-toggle";
   const chevron = el("span", "chevron");
   chevron.innerHTML = ICONS.chevron;
-  b.append(chevron, el("span", "", "Quota"));
-  b.title = open ? "Show one line an account: its 5h window, or the limit it is at" : "Show every window and when it resets";
+  b.append(chevron, el("span", "usage-title", "Quota"));
+  if (!open) b.append(summary(sources, now));
+  b.title = open ? "Fold to one line: each account's 5h window, or the limit it is at" : "Show every window and when it resets";
   b.setAttribute("aria-expanded", String(open));
   b.onclick = (e) => {
     e.stopPropagation();
