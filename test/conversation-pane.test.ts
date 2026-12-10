@@ -893,3 +893,148 @@ test("Claude's /exit with background work running is a card: the work, then Exit
   expect(now).toMatchObject({ kind: "exit", detail: "shell · Sleep 900 seconds in background", selected: 1 });
   expect(now?.options.map((o) => o.label)).toEqual(["Exit and stop tasks", "Move to background and exit", "Stay"]);
 });
+
+// --- Claude Code 2.1.341 (measured 2026-12-10 on a scratch tmux, 100 columns) ---
+
+const c341 = (name: string) => claude(`341-${name}`);
+const keys341 = (name: string, option: number, text = false) => {
+  const card = c341(name).dialog!;
+  return adapterFor("claude").keysFor(card, option, text);
+};
+
+test("2.1.341 permission: lower-case footer, the rule that asked shown over the question; No takes words after Tab", () => {
+  const bash = c341("bash").dialog!;
+  expect(bash).toMatchObject({ kind: "permission", title: "Bash command", description: "Write current date to stamp2.txt", detail: "date > stamp2.txt", selected: 1 });
+  expect(bash.options).toEqual([{ index: 1, label: "Yes" }, { index: 2, label: "No", takesText: true }]);
+  // From No's row the field is a Tab away; from Yes, a Down first.
+  expect(keys341("bash", 2, true)).toEqual({ keys: ["Down", "Tab"], text: "paste-then-enter" });
+  expect(keys341("bash-down", 2, true)).toEqual({ keys: ["Tab"], text: "paste-then-enter" });
+  expect(keys341("bash", 1)).toEqual({ keys: ["1"] });
+  // No's field, empty then with words: the card it was, by its fingerprint.
+  for (const [name, words] of [["bash-no-field", ""], ["bash-no-words", "write the year only"]] as const) {
+    const r = c341(name);
+    expect(r.dialog).toBeNull();
+    expect(r.field).toEqual({ fingerprint: bash.fingerprint, text: words });
+  }
+  // Tab on Yes ("Yes, and tell Claude what to do next") is no card and no field the phone answers: Screen's.
+  expect(c341("bash-field")).toMatchObject({ dialog: null, unrecognised: true });
+  expect(c341("bash-field").field).toBeUndefined();
+  const edit = c341("edit").dialog!;
+  expect(edit).toMatchObject({ kind: "permission", title: "Edit file", detail: "notes.txt\n1 -alpha\n1 +beta" });
+  expect(edit.options.map((o) => [o.label.slice(0, 31), !!o.secondary, !!o.takesText])).toEqual([
+    ["Yes", false, false], ["Yes, and switch to accept edits", true, false], ["No", false, true],
+  ]);
+  expect(c341("idle2")).toMatchObject({ dialog: null, unrecognised: false, draft: "empty" });
+  // A named session: its titled rule is the screen's last row, right under the footer. The same card.
+  expect(c341("bash-titled").dialog).toMatchObject({ kind: "permission", title: "Bash command", description: "Show exact bytes of notes.txt" });
+});
+
+test("2.1.341 in a narrow pane: a wrapped repository path, a wrapped rule; a plan row of its own ending in an arrow", () => {
+  const trust = adapterFor("claude").readPane(mangled("claude-341-trust", " \x1b[1m/tmp\x1b[0m\n", " \x1b[1m/home/demo/work/very\x1b[0m\n \x1b[1m-long-repository\x1b[0m\n")).dialog!;
+  expect(trust.description).toStartWith("This folder is part of the repository at: /home/demo/work/very-long-repository. Saying yes trusts");
+  const wrapped = mangled("claude-341-bash", "from command line arguments says to ask.", "from command line arguments says\n to ask.");
+  expect(adapterFor("claude").readPane(wrapped).dialog).toMatchObject({ kind: "permission", title: "Bash command" });
+  // Only at the dialog's right edge is an arrow a scroll mark.
+  const own = mangled("claude-341-plan-tall", "   \x1b[1mVerification\x1b[0m", "   build   ↓");
+  expect(adapterFor("claude").readPane(own).dialog?.kind).toBe("plan");
+});
+
+test("2.1.341 trust: the same card; inside a repository, it says trusting it trusts the whole repository", () => {
+  expect(c341("trust-plain").dialog).toMatchObject({ kind: "trust", detail: "/private/tmp/claude-501/new-project", selected: 1 });
+  expect(c341("trust-plain").dialog!.description).toBeUndefined();
+  const repo = c341("trust").dialog!;
+  expect(repo.description).toBe("This folder is part of the repository at: /tmp. Saying yes trusts that whole repository, including anything added there later, and its settings can run commands.");
+  expect(repo.options.map((o) => o.label)).toEqual(["Yes, I trust this folder and its repository", "No, exit"]);
+  expect(adapterFor("claude").keysFor(repo, 2, false)).toEqual({ keys: ["Down", "Enter"] });
+});
+
+test("2.1.341 question: Ask · header, answers with descriptions, Type something else takes words; no Chat about this", () => {
+  const q = c341("q1").dialog!;
+  expect(q).toMatchObject({ kind: "question", title: "Red or blue?", question: { at: 1, of: 1 }, selected: 1 });
+  expect(q.options).toEqual([
+    { index: 1, label: "Red", description: "A warm, bold color." },
+    { index: 2, label: "Blue", description: "A cool, calm color." },
+    { index: 3, label: "Type something else", takesText: true },
+  ]);
+  expect(keys341("q1", 2)).toEqual({ keys: ["2"] });
+  // Focused (a digit is typed there now), empty or with words: the card it was.
+  expect(c341("q1-other").field).toEqual({ fingerprint: q.fingerprint, text: "" });
+  expect(c341("q1-other-words").field).toEqual({ fingerprint: q.fingerprint, text: "green" });
+  // Words left in it at the desk, the highlight moved off: they'd go with any answer, so it's Screen's.
+  expect(c341("q1-up")).toMatchObject({ dialog: null, unrecognised: true });
+});
+
+test("2.1.341 questions in one call: the lit tab says which; Submit lit is the review", () => {
+  const first = c341("q2").dialog!;
+  expect(first).toMatchObject({ title: "Red or blue?", question: { at: 1, of: 2 } });
+  const second = c341("q2-second").dialog!;
+  expect(second).toMatchObject({ title: "Small or large?", question: { at: 2, of: 2 } });
+  expect(second.fingerprint).not.toBe(first.fingerprint);
+  const review = c341("q2-review").dialog!;
+  expect(review).toMatchObject({ kind: "question", title: "Review your answers", detail: "Color:  Red\nSize:   Large", selected: 1 });
+  expect(review.options).toEqual([{ index: 1, label: "Submit answers" }, { index: 2, label: "Cancel" }]);
+});
+
+test("2.1.341 multi-select: checkboxes tick by digit, the field takes words, Submit is option 0 under it", () => {
+  const q = c341("qm").dialog!;
+  expect(q).toMatchObject({ kind: "question", title: "Which fruits do you like?", multiSelect: true, selected: 1 });
+  expect(q.options.map((o) => [o.index, o.label, o.checked, !!o.takesText])).toEqual([
+    [1, "Apple", false, false], [2, "Pear", false, false], [3, "Plum", false, false], [4, "Type something else", undefined, true], [0, "Submit", undefined, false],
+  ]);
+  expect(c341("qm-ticked").dialog!.options[0]).toMatchObject({ label: "Apple", checked: true });
+  expect(keys341("qm", 2)).toEqual({ keys: ["2"] });
+  expect(keys341("qm", 0)).toEqual({ keys: ["Down", "Down", "Down", "Down", "Enter"] });
+  expect(keys341("qm", 4, true)).toEqual({ keys: ["Down", "Down", "Down"], text: "paste-then-up" });
+  const ticked = c341("qm-ticked").dialog!;
+  expect(c341("qm-field").field).toEqual({ fingerprint: ticked.fingerprint, text: "" });
+  expect(c341("qm-words").field).toEqual({ fingerprint: ticked.fingerprint, text: "fig" });
+  // The highlight on Submit: Enter would send it, a digit does nothing. No card.
+  expect(c341("qm-submit").dialog).toBeNull();
+});
+
+test("2.1.341 plan: under a ▔ border, set in two columns, asking only Would you like to proceed?", () => {
+  const plan = c341("plan").dialog!;
+  expect(plan).toMatchObject({ kind: "plan", title: "Ready to code?", selected: 1 });
+  expect(plan.detail!.split("\n").slice(0, 3)).toEqual(['Plan: add line "gamma" to notes.txt', "", "Context"]);
+  expect(plan.options.map((o) => [o.label, !!o.secondary, !!o.takesText])).toEqual([
+    ["Yes, and use auto mode", true, false], ["Yes, manually approve edits", false, false], ["Tell Claude what to change", false, true],
+  ]);
+  expect(c341("plan-field").field).toEqual({ fingerprint: plan.fingerprint, text: "" });
+  // Filling the dialog, the plan loses its closing rule and runs to the question's: whole, a card to its last row.
+  const tall = c341("plan-tall").dialog!;
+  expect(tall.detail!.split("\n").at(-1)).toBe("  line 3?");
+  // Cut short to fit (step 22 of 40, `↓` at the right): Screen's, so nothing half seen is approved from the card.
+  expect(c341("plan-cut")).toMatchObject({ dialog: null, unrecognised: true });
+  // A permission whose content scrolls (`↑ 34 more lines` over the footer): Screen's.
+  expect(c341("permission-more-lines")).toMatchObject({ dialog: null, unrecognised: true });
+  expect(c341("plan-words").field).toEqual({ fingerprint: plan.fingerprint, text: "also add delta" });
+});
+
+test("2.1.341 account question: a card (Copy first, Change login and Exit aside), then its confirm; arrows and Enter, never Escape", () => {
+  const ask = c341("account-dialog").dialog!;
+  expect(ask).toMatchObject({
+    kind: "account", title: "This session belongs to another account", detail: "Started as: another account\nLogged in as: you@example.com", selected: 1,
+  });
+  expect(ask.options).toEqual([
+    { index: 3, label: "Copy to you@example.com and continue" },
+    { index: 2, label: "Change login", secondary: true },
+    { index: 1, label: "Exit Claude Code", secondary: true },
+  ]);
+  expect(keys341("account-dialog", 3)).toEqual({ keys: ["Down", "Down", "Enter"] });
+  expect(keys341("account-dialog-down2", 1)).toEqual({ keys: ["Up", "Up", "Enter"] });
+  expect(keys341("account-dialog", 3, true)).toBeNull();
+  // Shown at startup when the conversation asked before: the same card.
+  expect(c341("account-resume-start").dialog!.fingerprint).toBe(ask.fingerprint);
+  const confirm = c341("account-confirm").dialog!;
+  expect(confirm).toMatchObject({
+    kind: "account", title: "Copy this session to you@example.com?", selected: 2,
+    description: "Continuing this conversation in a new account shares its history, including the files that Claude read, with that account.",
+  });
+  expect(confirm.options).toEqual([{ index: 1, label: "Continue" }, { index: 2, label: "Go Back" }]);
+  expect(keys341("account-confirm", 1)).toEqual({ keys: ["Up", "Enter"] });
+  expect(keys341("account-confirm-up", 1)).toEqual({ keys: ["Enter"] });
+  for (const name of ["account-dialog", "account-dialog-down2", "account-confirm", "account-confirm-up"]) {
+    const card = c341(name).dialog!;
+    for (const o of card.options) expect(adapterFor("claude").keysFor(card, o.index, false)?.keys).not.toContain("Escape");
+  }
+});

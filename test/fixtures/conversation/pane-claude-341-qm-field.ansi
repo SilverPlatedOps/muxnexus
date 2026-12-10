@@ -1,0 +1,40 @@
+
+[38;5;246m[48;5;237m❯ [38;5;231mUse the AskUserQuestion tool once to ask me: red or blue? Two options, each with a short [39m
+  [38;5;231mdescription.[39m
+[49m
+[38;5;246m●[39m Answered Claude's questions:
+[38;5;246m  ⎿  · Red or blue? → Blue · note: green[39m
+
+[38;5;231m●[39m You picked [1mBlue[0m, but your note also says "green," so I'm not sure which you meant. Should I treat
+  the answer as blue or as green?
+
+[38;5;246m✻[39m [38;5;246mBrewed for 3s · done 5:02 PM[39m
+
+[38;5;246m[48;5;237m❯ [38;5;231mUse the AskUserQuestion tool once with TWO questions in the same call: (1) header Color: red or [39m
+  [38;5;231mblue? (2) header Size: small or large? Short descriptions.[39m
+[49m
+[38;5;246m●[39m Answered Claude's questions:
+[38;5;246m  ⎿  · Red or blue? → Red[39m
+     [38;5;246m· Small or large? → Large[39m
+
+[38;5;231m●[39m You answered [1mRed[0m for color and [1mLarge[0m for size.
+
+[38;5;246m✻[39m [38;5;246mCogitated for 2s · done 5:03 PM[39m
+
+[38;5;246m[48;5;237m❯ [38;5;231mUse the AskUserQuestion tool once with ONE multiSelect question, header Fruit: which fruits do [39m
+  [38;5;231myou like? Options apple, pear, plum.[39m
+
+[49m────────────────────────────────────────────────────────────────────────────────────────────────────
+  [1mAsk[0m[38;5;246m · [39mFruit
+
+  Which fruits do you like?
+    [38;5;246m1.[39m [38;5;75m[✔][39m Apple
+           [38;5;246mCrisp and sweet.[39m
+    [38;5;246m2.[39m [ ] Pear
+           [38;5;246mSoft and juicy.[39m
+    [38;5;246m3.[39m [ ] Plum
+           [38;5;246mTart and tender-skinned.[39m
+  [38;5;153m❯[39m [38;5;246m4. [39m[ ] [2mType something else[0m
+       [1mSubmit[0m
+
+  [38;5;246m↑/↓ to navigate · enter to confirm · ctrl+g to edit in Vim · esc to cancel[39m

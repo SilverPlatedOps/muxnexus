@@ -65,7 +65,15 @@ interface Sub {
    * each look, so a card or Screen shows what is in the way, until it reads as the prompt box again.
    */
   doubt: boolean;
+  /**
+   * Until when a message just sent has the pane looked at: a question Claude asks before the turn starts (2.1.341's
+   * "This session belongs to another account") changes no stamp. A dialog seen then is doubted as above.
+   */
+  lookUntil: number;
 }
+
+/** How long after a send the pane is looked at for a dialog the stamp doesn't tell of. */
+const LOOK_AFTER_SEND_MS = 6000;
 
 /** A row's timer, which the agent redraws each second: `Running the tests · 15s`, `$ make (15s · 15 lines)`. */
 const ROW_TIMER = /(?: · (?:\d+[hms] ?)+|\s*\((?:\d+[hms] ?)+(?: · [^)]*)?\))$/u;
@@ -176,6 +184,7 @@ export function createConversationHub({ tmux: given, pollMs = 1000 }: { tmux: Hu
     if (!current(ws, sub) || (retry && !page)) return;
     Object.assign(sub, {
       kind, conversation: info ? conversationOf(info) : null, pane: info?.paneId ?? null, path, end: page?.end ?? null, card: null, live: null,
+      // `lookUntil` stays: it is the tab's, and a move puts a new conversation in the tab it was set for.
       told: null, status: null, statusAt: 0, doubt: false, queue, queueSent: null,
     });
     send(ws, {
@@ -265,6 +274,15 @@ export function createConversationHub({ tmux: given, pollMs = 1000 }: { tmux: Hu
       screen = !read || read.unrecognised || !!read.field || (!card && !read.working && !idle);
       if (info.fresh && ansi !== null && unpainted(ansi)) screen = false;
       if (screen) card = null;
+    } else if (info && state !== "running" && sub.lookUntil > Date.now()) {
+      // Only a dialog read whole counts: a pane caught mid-redraw right after the Enter is no reason for Screen.
+      const ansi = shot !== undefined ? shot : await tmux.capturePane(info.paneId).catch(() => null);
+      shot = ansi;
+      const read = ansi === null ? null : adapterFor(info.kind).readPane(ansi);
+      if (read?.dialog) {
+        card = read.dialog;
+        sub.doubt = true;
+      }
     }
     // The card is the conversation's the pane was read with: a tap on it answers that one only.
     const conversation = info ? conversationOf(info) : null;
@@ -376,7 +394,7 @@ export function createConversationHub({ tmux: given, pollMs = 1000 }: { tmux: Hu
   return {
     /** Shows `windowId`'s conversation on `ws`, in place of any other, then keeps it current. */
     async open(ws: HubSocket, windowId: string) {
-      const sub: Sub = { windowId, kind: null, conversation: null, pane: null, path: null, end: null, card: null, live: null, told: null, busy: true, status: null, statusAt: 0, doubt: false, queue: [], queueSent: null };
+      const sub: Sub = { windowId, kind: null, conversation: null, pane: null, path: null, end: null, card: null, live: null, told: null, busy: true, status: null, statusAt: 0, doubt: false, lookUntil: 0, queue: [], queueSent: null };
       subs.set(ws, sub);
       sync();
       try {
@@ -441,6 +459,8 @@ export function createConversationHub({ tmux: given, pollMs = 1000 }: { tmux: Hu
         const pane = shownPane(ws, windowId);
         const r = await inLane(windowId, () => sendText(tmux, windowId, conversation, text, replace, attached, pane));
         doubted(ws, windowId, r);
+        const sub = subs.get(ws);
+        if (r.ok && sub?.windowId === windowId) sub.lookUntil = Date.now() + LOOK_AFTER_SEND_MS;
         send(ws, { t: "conv-result", req, ...r });
       } catch (e) {
         failed(ws, req, e);
@@ -465,6 +485,14 @@ export function createConversationHub({ tmux: given, pollMs = 1000 }: { tmux: Hu
       } catch (e) {
         failed(ws, req, e);
       }
+    },
+
+    /**
+     * Has the tab's pane looked at for `ms`, by every socket showing it: after Change account, the resumed Claude may ask
+     * whose the conversation is before anything is sent (2.1.341), with no stamp saying it waits.
+     */
+    lookAt(windowId: string, ms: number) {
+      for (const sub of subs.values()) if (sub.windowId === windowId) sub.lookUntil = Date.now() + ms;
     },
 
     /** Change account's first step, in the tab's lane: its Claude quit as Restart quits it (null: none to quit). */

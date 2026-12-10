@@ -1,0 +1,40 @@
+
+[38;5;246m[48;5;237m❯ [38;5;231mUse the Edit tool to change alpha to beta in notes.txt[39m
+
+[49m  [38;5;246mRead [1m1[0m[38;5;246m file [39m
+
+[38;5;75m●[39m [1mUpdate[0m(]8;id=1e3vfg9;file:///Users/demo/.cache/demo-project/notes.txt\notes.txt]8;;\)
+[38;5;246m  ⎿  [39mAdded [1m1[0m line, removed [1m1[0m line
+     [38;5;167m[48;5;52m 1 -[38;5;231malpha                                                                               [39m[49m
+     [38;5;74m[48;5;17m 1 +[38;5;231mbeta                                                                                [39m[49m
+
+[38;5;231m●[39m I changed [38;5;153malpha[39m to [38;5;153mbeta[39m in [38;5;153m/Users/demo/.cache/demo-project/notes.txt[39m. The file had one line, so
+  it now reads [38;5;153mbeta[39m. The Edit tool confirmed the update; I didn't re-read the file.
+
+[38;5;246m✻[39m [38;5;246mSautéed for 4s · done 5:02 PM[39m
+
+[38;5;246m[48;5;237m❯ [38;5;231mUse the AskUserQuestion tool once to ask me: red or blue? Two options, each with a short [39m
+  [38;5;231mdescription.[39m
+
+[38;5;246m[49m●[39m Answered Claude's questions:
+[38;5;246m  ⎿  · Red or blue? → Blue · note: green[39m
+
+[38;5;231m●[39m You picked [1mBlue[0m, but your note also says "green," so I'm not sure which you meant. Should I treat
+  the answer as blue or as green?
+
+[38;5;246m✻[39m [38;5;246mBrewed for 3s · done 5:02 PM[39m
+
+[38;5;246m[48;5;237m❯ [38;5;231mUse the AskUserQuestion tool once with TWO questions in the same call: (1) header Color: red or [39m
+  [38;5;231mblue? (2) header Size: small or large? Short descriptions.[39m
+
+[49m────────────────────────────────────────────────────────────────────────────────────────────────────
+  [1mAsk[0m  Color ✔  [1;7m Size [0m  Submit
+
+  Small or large?
+  [38;5;153m❯[39m [38;5;246m1.[39m [38;5;153mSmall[39m
+       [38;5;246mA compact size.[39m
+    [38;5;246m2.[39m Large
+       [38;5;246mA roomy size.[39m
+    [38;5;246m3. Type something else[39m
+
+  [38;5;246m↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel[39m

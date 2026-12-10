@@ -45,8 +45,10 @@ export interface Card {
   /**
    * `trust`: the agent's first screen in a folder not trusted yet, before it runs anything (its hooks included).
    * `exit`: Claude asked to exit (`/exit`) with background work running, which exiting stops.
+   * `account`: Claude resumed under another login asks whether to copy the conversation to it (and confirms: the
+   * history and the files Claude read go with it), change login, or exit.
    */
-  kind: "permission" | "plan" | "question" | "approval" | "trust" | "exit";
+  kind: "permission" | "plan" | "question" | "approval" | "trust" | "exit" | "account";
   title: string;
   /** What the agent says the request does, in its words (a Bash permission's description): plain text. */
   description?: string;

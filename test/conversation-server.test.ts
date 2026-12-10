@@ -124,6 +124,57 @@ describe("the conversation hub", () => {
     }
   });
 
+  test("a dialog drawn right after a message goes, under a stamp that stays done (2.1.341's account question), is a card; an unreadable screen then is not Screen", async () => {
+    const { state, tmux } = fakeTmux(claude(transcript(), "done"), pane("claude-idle-empty"));
+    const hub = createConversationHub({ tmux, pollMs: 30 });
+    const ws = socket();
+    try {
+      await hub.open(ws, "@1");
+      expect(ws.last("conv-card")).toMatchObject({ card: null, screen: false });
+      // Before any send, a dialog under a done stamp isn't looked for.
+      state.screen = pane("claude-341-account-dialog");
+      await sleep(120);
+      expect(ws.last("conv-card")).toMatchObject({ card: null, screen: false });
+      state.screen = pane("claude-idle-empty");
+      // A pane caught mid-redraw after the Enter is no reason for Screen.
+      state.pasted = pane("claude-idle-draft");
+      state.entered = pane("codex-update");
+      await hub.send(ws, "s1", "@1", "sess-1", "hello", null);
+      expect(ws.last("conv-result")).toMatchObject({ req: "s1", ok: true });
+      await sleep(120);
+      expect(ws.all("conv-card").every((c) => !c.screen && !c.card)).toBe(true);
+      // Claude asks before the turn starts: the card, and it stays while the question is up.
+      state.screen = pane("claude-341-account-dialog");
+      const card = await waitFor(() => ws.last("conv-card")?.card ?? undefined, 1000, "the account card");
+      expect(card.kind).toBe("account");
+      await sleep(100);
+      expect(ws.last("conv-card")?.card?.kind).toBe("account");
+      // Answered and back at the prompt: no card.
+      state.screen = pane("claude-idle-empty");
+      await waitFor(() => (ws.last("conv-card")?.card === null ? true : undefined), 1000, "the card gone");
+    } finally {
+      hub.stop();
+    }
+  });
+
+  test("after Change account the tab is looked at, its new conversation too: Claude's account question at start is a card", async () => {
+    const { state, tmux } = fakeTmux(claude(transcript(), "done"), pane("claude-idle-empty"));
+    const hub = createConversationHub({ tmux, pollMs: 30 });
+    const ws = socket();
+    try {
+      await hub.open(ws, "@1");
+      // Resumed on the other account: another conversation in the tab, its question up, the stamp done.
+      state.agent = claude(transcript(), "done", "sess-2");
+      state.screen = pane("claude-341-account-resume-start");
+      hub.lookAt("@1", 2000);
+      const card = await waitFor(() => ws.last("conv-card")?.card ?? undefined, 1000, "the account card");
+      expect(card).toMatchObject({ kind: "account", title: "This session belongs to another account" });
+      expect(ws.last("conv-card")?.conversation).toBe("sess-2");
+    } finally {
+      hub.stop();
+    }
+  });
+
   test("a message refused for a screen no reader knows, under a stamp that says done, shows that screen until it is the prompt again", async () => {
     const { state, tmux } = fakeTmux(claude(transcript(), "done"), pane("codex-update"));
     const hub = createConversationHub({ tmux, pollMs: 30 });

@@ -182,6 +182,8 @@ type Socket = ServerWebSocket<ConnData>;
 const PUSH_WATCH_MS = 3000;
 /** A page says it is in use every 15 s while it is: one silent for longer than this is taken as away. */
 const PRESENCE_MS = 45_000;
+/** How long after Change account the tab's pane is looked at for Claude's account question: its start and a first send. */
+const MOVE_LOOK_MS = 30_000;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -981,6 +983,8 @@ export function createServer(opts: ServerOptions): RunningServer {
           );
           // Background work to stop, or a Claude not at its prompt: the phone says so, and asks again with `stop`.
           if (refused && !refused.ok) send(ws, { t: "move-refused", session: m.session, id: m.id, profile: m.profile, error: refused.error, ...("work" in refused ? { work: refused.work } : {}) });
+          // Resumed on another account, Claude may ask at once whether to copy the conversation over: the card shows it.
+          else conv.lookAt(m.id, MOVE_LOOK_MS);
           break;
         }
         case "new-session": {

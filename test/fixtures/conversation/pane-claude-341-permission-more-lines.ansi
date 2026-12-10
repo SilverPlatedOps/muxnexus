@@ -1,0 +1,40 @@
+ [38;5;74m[48;5;17m 11 +[38;5;231m9. Keep line 1 ("alpha") unchanged.                                                          [39m[49m
+ [38;5;74m[48;5;17m 12 +[38;5;231m10. Make sure line 2 contains only the text "gamma".                                         [39m[49m
+ [38;5;74m[48;5;17m 13 +[38;5;231m11. Do not add any trailing spaces to "gamma".                                               [39m[49m
+ [38;5;74m[48;5;17m 14 +[38;5;231m12. End the file with a single newline after "gamma".                                        [39m[49m
+ [38;5;74m[48;5;17m 15 +[38;5;231m13. Do not add a third line.                                                                 [39m[49m
+ [38;5;74m[48;5;17m 16 +[38;5;231m14. Make the edit with the Edit tool, not by rewriting the whole file.                       [39m[49m
+ [38;5;74m[48;5;17m 17 +[38;5;231m15. Use an old_string that matches the empty line 2 exactly.                                 [39m[49m
+ [38;5;74m[48;5;17m 18 +[38;5;231m16. Confirm the Edit succeeded without error.                                                [39m[49m
+ [38;5;74m[48;5;17m 19 +[38;5;231m17. Re-read the file after the edit.                                                         [39m[49m
+ [38;5;74m[48;5;17m 20 +[38;5;231m18. Verify line 1 is "alpha".                                                                [39m[49m
+ [38;5;74m[48;5;17m 21 +[38;5;231m19. Verify line 2 is "gamma".                                                                [39m[49m
+ [38;5;74m[48;5;17m 22 +[38;5;231m20. Verify there is no extra blank line.                                                     [39m[49m
+ [38;5;74m[48;5;17m 23 +[38;5;231m21. Run cat -A to confirm the final bytes.                                                   [39m[49m
+ [38;5;74m[48;5;17m 24 +[38;5;231m22. Expect exactly "alpha$" then "gamma$".                                                   [39m[49m
+ [38;5;74m[48;5;17m 25 +[38;5;231m23. Confirm the file has exactly two lines.                                                  [39m[49m
+ [38;5;74m[48;5;17m 26 +[38;5;231m24. Check the file was not created as a new file.                                            [39m[49m
+ [38;5;74m[48;5;17m 27 +[38;5;231m25. Check no other files were changed.                                                       [39m[49m
+ [38;5;74m[48;5;17m 28 +[38;5;231m26. Check git status is not needed (not a git repo).                                         [39m[49m
+ [38;5;74m[48;5;17m 29 +[38;5;231m27. Confirm the working directory was not altered.                                           [39m[49m
+ [38;5;74m[48;5;17m 30 +[38;5;231m28. Note the result for the user.                                                            [39m[49m
+ [38;5;74m[48;5;17m 31 +[38;5;231m29. Report the final contents to the user.                                                   [39m[49m
+ [38;5;74m[48;5;17m 32 +[38;5;231m30. Mention the blank-line assumption in the report.                                         [39m[49m
+ [38;5;74m[48;5;17m 33 +[38;5;231m31. Mention whether the blank line was replaced or kept.                                     [39m[49m
+ [38;5;74m[48;5;17m 34 +[38;5;231m32. Offer to insert gamma as line 3 instead if wanted.                                       [39m[49m
+ [38;5;74m[48;5;17m 35 +[38;5;231m33. Do not commit anything.                                                                  [39m[49m
+ [38;5;74m[48;5;17m 36 +[38;5;231m34. Do not touch s.txt.                                                                      [39m[49m
+ [38;5;74m[48;5;17m 37 +[38;5;231m35. Leave the plan file as the only other edited file.                                       [39m[49m
+ [38;5;74m[48;5;17m 38 +[38;5;231m36. Keep the change to one file only.                                                        [39m[49m
+ [38;5;74m[48;5;17m 39 +[38;5;231m37. Avoid tools beyond Read, Edit, and Bash cat -A.                                          [39m[49m
+ [38;5;74m[48;5;17m 40 +[38;5;231m38. Stop once verification passes.                                                           [39m[49m
+ [38;5;74m[48;5;17m 41 +[38;5;231m39. Summarize in one sentence.                                                               [39m[49m
+ [38;5;74m[48;5;17m 42 +[38;5;231m40. Call ExitPlanMode for approval.                                                          [39m[49m
+[38;5;239m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m
+ Do you want to overwrite [1mplan-how-to-add-scalable-lynx-of-b2cbeee4-e093-4d3b-97ab-574606873ba2.md[0m?
+ [38;5;153m❯[39m [38;5;246m1. [38;5;153mYes[39m
+   [38;5;246m2. [39mYes, and allow Claude to edit files in its ~/.claude folder for this session
+   [38;5;246m3. [39mNo
+[38;5;220m ↑ 34 more lines [39m
+ [38;5;246mtab to amend · ctrl+x r to report unwanted prompt · esc to cancel[39m

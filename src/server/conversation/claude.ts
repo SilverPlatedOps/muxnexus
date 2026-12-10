@@ -172,8 +172,12 @@ function rowItems(row: any): Out {
 const QUEUED = "Press up to edit queued messages";
 /** `✽ Frosting… (9s · ↓ 82 tokens)`; the glyph cycles. Idle reads `✻ Baked for 24s · done …`. */
 const SPINNER = /^\S \S.*… \(\d/u;
-const PERMISSION_FOOTER = "Esc to cancel · Tab to amend";
-const PERMISSION_FIELD_FOOTER = "Esc to cancel";
+/** 2.1.341 writes its keys in lower case and adds a way to report the prompt; Tab amends the highlighted row. */
+const PERMISSION_FOOTERS = ["Esc to cancel · Tab to amend", "tab to amend · ctrl+x r to report unwanted prompt · esc to cancel", "tab to amend · esc to cancel"];
+const PERMISSION_FIELD_FOOTERS = ["Esc to cancel", "ctrl+x r to report unwanted prompt · esc to cancel", "esc to cancel"];
+/** 2.1.341, a prompt a rule asked for: why, over the question. `Rule Bash from command line arguments says to ask.` */
+const RULE_SAYS = /^Rule .+ says to ask\.$/u;
+const RULE_HINT = "/permissions to update rules";
 const QUESTION_FOOTER = "Enter to select · Tab/Arrow keys to navigate · Esc to cancel";
 const QUESTION_FIELD_FOOTER = "Enter to select · Tab/Arrow keys to navigate · ctrl+g to edit in Vim · Esc to cancel";
 /** A call with one question: no tabs to move between. */
@@ -189,6 +193,10 @@ const PLAN_FOOTER = "ctrl+g to edit in Vim · ";
 const PLAN_FEEDBACK = "Tell Claude what to change";
 const PLAN_HINT = "shift+tab to approve with this feedback";
 const PLAN_ASK = "Claude has written up a plan and is ready to execute. Would you like to proceed?";
+/** A scroll mark at a row's right edge, after a gap: there is more above or below. */
+const SCROLLS = / {2,}[↑↓]$/u;
+/** 2.1.341 asks only this, under a `▔` border, the plan set in by two more columns; its footer ends `· esc to cancel`. */
+const PLAN_ASK_341 = "Would you like to proceed?";
 /** 2.1.323 draws it under a Bash permission's title, over the command's description. */
 const BASH_TIP = 'Tip: auto mode handles these prompts for you — choose "switch to auto mode" below';
 /** One sentence, its only `?` at the end: `Do you want to proceed?`, `Do you want to create notes.txt?`. */
@@ -258,6 +266,19 @@ function askBefore(texts: string[], from: number, to: number): string {
   return texts.slice(from, to).filter((t) => !blank(t) && !rule(t)).map((t) => t.trim()).join(" ");
 }
 
+/**
+ * A permission's question, and the rule that asked for it if one did (2.1.341: `Rule … says to ask.` and
+ * `/permissions to update rules` over the question). Null for any other rows there.
+ */
+function ruleSays(texts: string[], from: number, to: number): { ask: string; rule?: string } | null {
+  const rows = texts.slice(from, to).filter((t) => !blank(t) && !rule(t)).map((t) => t.trim());
+  const hint = rows.indexOf(RULE_HINT);
+  if (hint < 0) return rows.some((t) => RULE_SAYS.test(t)) ? null : { ask: rows.join(" ") };
+  // The rule's sentence wraps in a narrow pane: its rows, joined, up to the hint.
+  const said = rows.slice(0, hint).join(" ");
+  return RULE_SAYS.test(said) && hint + 1 < rows.length ? { ask: rows.slice(hint + 1).join(" "), rule: said } : null;
+}
+
 /** A dialog as read; with its field focused, also the words the field holds (`fieldWords`). */
 type Read = Card & { words?: string };
 
@@ -295,7 +316,7 @@ function describing(rows: string[]): string | null {
 /** With `field`, the dialog after Tab on its No row: the card as it read before, for its fingerprint. */
 function permission(lines: PaneLine[], texts: string[], field = false): Read | null {
   const foot = footerOf(texts);
-  if (!foot || foot.text !== (field ? PERMISSION_FIELD_FOOTER : PERMISSION_FOOTER)) return null;
+  if (!foot || !(field ? PERMISSION_FIELD_FOOTERS : PERMISSION_FOOTERS).includes(foot.text)) return null;
   const last = foot.at;
   const top = findRowBack(texts, rule, last);
   const head = top < 0 ? -1 : nextFilled(texts, top + 1, last);
@@ -306,7 +327,8 @@ function permission(lines: PaneLine[], texts: string[], field = false): Read | n
   const close = open < 0 ? -1 : findRow(texts, dashes, open + 1, last);
   if (close < 0 || findRow(texts, dashes, close + 1, last) >= 0) return null;
   const first = findRow(texts, option, close + 1, last);
-  if (first < 0 || !PERMISSION_ASK.test(askBefore(texts, close + 1, first))) return null;
+  const said = first < 0 ? null : ruleSays(texts, close + 1, first);
+  if (!said || !PERMISSION_ASK.test(said.ask)) return null;
   // Focused, the No row's field runs down to the footer.
   const scan = scanOptions(texts, first, "❯", undefined, field ? last : undefined, texts[top]!.trim().length);
   if (!scan || nextFilled(texts, scan.end, last) >= 0) return null;
@@ -339,7 +361,7 @@ function permission(lines: PaneLine[], texts: string[], field = false): Read | n
   const options = opts.map((o, k) => cardOption(o, { label: labels[k], secondary: lasting(labels[k]!), takesText: o === no }));
   return {
     kind: "permission", title, ...(description ? { description } : {}), detail, options,
-    fingerprint: fingerprint([...parts, body, ...options.map((o) => o.label)]), ...highlighted(opts),
+    fingerprint: fingerprint([...parts, body, ...(said.rule ? [said.rule] : []), ...options.map((o) => o.label)]), ...highlighted(opts),
     ...(field && scan.field ? { words: fieldWords(lines, texts, no, "No, ", scan.field.from, scan.field.to) } : {}),
   };
 }
@@ -349,19 +371,28 @@ function plan(lines: PaneLine[], texts: string[], field = false): Read | null {
   const foot = footerOf(texts);
   // The footer ends with the plan's file and nothing else (its rows, wrapped in a narrow pane, joined with no space):
   // another row under it and it's another screen.
-  if (!foot || !foot.text.startsWith(PLAN_FOOTER) || !/^\S+\.md$/u.test(foot.text.slice(PLAN_FOOTER.length).replaceAll(" ", ""))) return null;
+  if (!foot || !foot.text.startsWith(PLAN_FOOTER) || !/^\S+\.md(?:·esctocancel)?$/u.test(foot.text.slice(PLAN_FOOTER.length).replaceAll(" ", ""))) return null;
   const last = foot.at;
   const title = "Ready to code?";
   const head = findRowBack(texts, (t) => t.trim() === title, last);
-  if (head < 1 || !rule(texts[head - 1]!)) return null;
+  if (head < 1 || !(rule(texts[head - 1]!) || isRule(texts[head - 1]!, "▔"))) return null;
   const intro = nextFilled(texts, head + 1, last);
-  if (intro < 0 || texts[intro]!.trim() !== "Here is Claude's plan:" || !dashes(texts[intro + 1] ?? "")) return null;
-  const open = intro + 1;
-  const close = findRow(texts, dashes, open + 1, last);
-  // Exactly two dashed rules: a third would cut the plan short and leave the rest out of the fingerprint.
+  if (intro < 0 || texts[intro]!.trim() !== "Here is Claude's plan:") return null;
+  // 2.1.341 leaves a blank row before the plan's dashed rule.
+  const open = dashes(texts[intro + 1] ?? "") ? intro + 1 : blank(texts[intro + 1] ?? "x") && dashes(texts[intro + 2] ?? "") ? intro + 2 : -1;
+  if (open < 0) return null;
+  // Exactly two dashed rules: a third would cut the plan short and leave the rest out of the fingerprint. 2.1.341
+  // leaves the second out when the plan fills the dialog: it runs to the rule over the question then.
+  const closing = findRow(texts, dashes, open + 1, last);
+  const close = closing >= 0 ? closing : findRow(texts, rule, open + 1, last);
   if (close < 0 || findRow(texts, dashes, close + 1, last) >= 0) return null;
+  // A plan cut short to fit (2.1.341) shows `↓` at the right of its last row: what the card would show isn't all of it.
+  // At the dialog's right edge only (its border's width): a plan's own row may end in an arrow.
+  const edge = texts[head - 1]!.length - 2;
+  if (texts.slice(open + 1, close).some((t) => SCROLLS.test(t) && t.length >= edge)) return null;
   const first = findRow(texts, option, close + 1, last);
-  if (first < 0 || askBefore(texts, close + 1, first) !== PLAN_ASK) return null;
+  const ask = first < 0 ? "" : askBefore(texts, close + 1, first);
+  if (ask !== PLAN_ASK && ask !== PLAN_ASK_341) return null;
   // Focused, the change request's field runs down to its hint, the last one on screen (the words may quote it).
   const hint = field ? findRowBack(texts, (t) => t.trim() === PLAN_HINT, last) : -1;
   const between = (t: string, prev: PaneOption) => !field && prev.label === PLAN_FEEDBACK && t.trim() === PLAN_HINT;
@@ -375,7 +406,7 @@ function plan(lines: PaneLine[], texts: string[], field = false): Read | null {
   if (field && texts[scan.end - 1]!.trim() !== PLAN_HINT) return null;
   const labels = opts.map((o) => (field && o === feedback ? PLAN_FEEDBACK : o.label));
   if (opts.length < 2 || labels[labels.length - 1] !== PLAN_FEEDBACK || !labels.slice(0, -1).every((l) => l.startsWith("Yes"))) return null;
-  const detail = block(texts, open + 1, close, 1);
+  const detail = block(texts, open + 1, close, indentOf(texts[head]!));
   const options = opts.map((o, k) => cardOption(o, { label: labels[k], secondary: lasting(labels[k]!), takesText: o === feedback }));
   return {
     kind: "plan", title, detail, options, fingerprint: fingerprint([title, detail, ...options.map((o) => o.label)]), ...highlighted(opts),
@@ -540,8 +571,124 @@ function review(lines: PaneLine[], texts: string[]): Card | null {
   return { kind: "question", title, detail, options, fingerprint: fingerprint([title, detail, ...options.map((o) => o.label)]), ...highlighted(scan.options) };
 }
 
+// --- Claude 2.1.341's questions (measured 2026-12-10) ---
+//
+// Under the dialog's rule, `Ask · Color` (one question) or `Ask  Color ✔   Size   Submit` (several, the one on screen
+// in reverse video); the question; its numbered answers, each with its description under it; last, "Type something
+// else", a text field once the highlight is on it (a digit is then typed into it). No "Chat about this" any more. A
+// multi-select question's rows carry a checkbox, a digit ticks one, and Submit (unnumbered) sits under the field.
+
+/** Each footer, and what it says the screen is. */
+const ASK_FOOTERS: Record<string, { tabs: boolean; multi: boolean; field: boolean }> = {
+  "↑/↓ to navigate · enter to select · esc to cancel": { tabs: false, multi: false, field: false },
+  "↑/↓ to navigate · enter to submit · ctrl+g to edit in Vim · esc to cancel": { tabs: false, multi: false, field: true },
+  "↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel": { tabs: true, multi: false, field: false },
+  "↑/↓ to navigate · space to toggle · esc to cancel": { tabs: false, multi: true, field: false },
+  "↑/↓ to navigate · enter to confirm · ctrl+g to edit in Vim · esc to cancel": { tabs: false, multi: true, field: true },
+};
+const ASK_OTHER = "Type something else";
+const ASK_ONE = /^ {2}Ask · \S/u;
+const ASK_TABS = /^ {2}Ask {2}\S.* {2,}Submit$/u;
+
+/** `Ask  Color ✔   Size   Submit`: each tab (✔ once answered), and which one is lit (exactly one). */
+function askTabs(line: PaneLine): { header: string; lit: boolean }[] | null {
+  const t = line.text.trimEnd();
+  if (!ASK_TABS.test(t)) return null;
+  const tabs: { header: string; lit: boolean }[] = [];
+  const re = /\S+(?: \S+)*/gu;
+  re.lastIndex = 5;
+  for (let m; (m = re.exec(t)); ) tabs.push({ header: m[0].replace(/ ✔$/u, ""), lit: line.highlight[m.index] === true });
+  return tabs.length >= 3 && tabs[tabs.length - 1]!.header === "Submit" && tabs.filter((x) => x.lit).length === 1 ? tabs : null;
+}
+
+/** A 2.1.341 question. With `field`, its free-text row focused: the card as it read before, for its fingerprint. */
+function askQuestion(lines: PaneLine[], texts: string[], field = false): Read | null {
+  const foot = footerOf(texts);
+  const kind = foot ? ASK_FOOTERS[foot.text] : undefined;
+  if (!foot || !kind || kind.field !== field) return null;
+  const last = foot.at;
+  const bar = findRowBack(texts, (t) => ASK_ONE.test(t) || ASK_TABS.test(t), last);
+  if (bar < 1 || !rule(texts[bar - 1]!)) return null;
+  let at = 1;
+  let of = 1;
+  if (ASK_TABS.test(texts[bar]!)) {
+    const tabs = kind.tabs ? askTabs(lines[bar]!) : null;
+    if (!tabs) return null;
+    at = tabs.findIndex((x) => x.lit) + 1;
+    of = tabs.length - 1;
+    // Submit lit is the review's.
+    if (at > of) return null;
+  } else if (kind.tabs) return null;
+  let end = last;
+  while (end > bar && blank(texts[end - 1]!)) end--;
+  // A multi-select question ends with Submit (Next on an earlier question, if a call has several), under the field.
+  const done = kind.multi ? end - 1 : -1;
+  if (kind.multi && !MULTI_DONE.test(texts[done]!.trim())) return null;
+  const stop = kind.multi ? done : end;
+  const first = findRow(texts, option, bar + 1, stop);
+  if (first < 0) return null;
+  const title = block(texts, bar + 1, first, 2);
+  // Under each answer its description, indented past the label; focused, the field's words run down to the end.
+  const scan = scanOptions(texts.slice(0, stop), first, "❯", (t, prev) => !blank(t) && indentOf(t) >= prev.labelAt, field ? stop : undefined);
+  if (!title || !scan || scan.end !== stop) return null;
+  const opts = scan.options;
+  const other = opts[opts.length - 1]!;
+  if (opts.length < 2 || other.selected !== field) return null;
+  const inField = (row: number) => !!scan.field && row >= scan.field.from && row < scan.field.to;
+  const descriptions = describe(texts, opts, stop, inField);
+  if (!kind.multi) {
+    // Words left in the field at the desk show in its place: Screen's.
+    if (!field && other.label !== ASK_OTHER) return null;
+    if (opts.some((o) => CHECKBOX.test(o.label))) return null;
+    const options = opts.map((o, k) => cardOption(o, { label: o === other ? ASK_OTHER : o.label, description: o === other ? undefined : descriptions[k], takesText: o === other }));
+    const said = options.flatMap((o) => [o.label, o.description ?? ""]);
+    return {
+      kind: "question", title, options, fingerprint: fingerprint([`${at}/${of}`, title, ...said]), question: { at, of }, ...highlighted(opts),
+      ...(field && scan.field ? { words: fieldWords(lines, texts, other, "", scan.field.from, scan.field.to) } : {}),
+    };
+  }
+  const ticks = opts.map((o) => CHECKBOX.exec(o.label));
+  if (ticks.some((m) => !m)) return null;
+  const labels = opts.map((o, k) => o.label.slice(ticks[k]![0].length));
+  // Focused, the field shows the user's words (its placeholder until there are some): it reads as it did before.
+  const empty = field || labels[labels.length - 1] === ASK_OTHER;
+  const options: CardOption[] = opts.map((o, k) => (o === other && empty
+    ? cardOption(o, { label: ASK_OTHER, takesText: true })
+    : { ...cardOption(o, { label: labels[k], description: descriptions[k] }), checked: ticks[k]![1] === "✔" }));
+  options.push({ index: 0, label: texts[done]!.trim() });
+  const said = options.flatMap((o) => [o.label, o.description ?? "", o.checked === undefined ? "" : o.checked ? "✔" : " "]);
+  return {
+    kind: "question", title, options, multiSelect: true, fingerprint: fingerprint([`${at}/${of}`, "multi", title, ...said]),
+    question: { at, of }, ...highlighted(opts),
+    ...(field && scan.field ? { words: fieldWords(lines, texts, other, ticks[ticks.length - 1]![0], scan.field.from, scan.field.to) } : {}),
+  };
+}
+
+/** 2.1.341's step after the last question: Submit lit in the tabs, each answer (`Color:  Red`), Submit answers or Cancel. */
+function askReview(lines: PaneLine[], texts: string[]): Card | null {
+  const foot = footerOf(texts);
+  if (!foot || ASK_FOOTERS[foot.text]?.tabs !== true || ASK_FOOTERS[foot.text]?.field) return null;
+  const last = foot.at;
+  const bar = findRowBack(texts, (t) => ASK_TABS.test(t), last);
+  const tabs = bar < 1 || !rule(texts[bar - 1]!) ? null : askTabs(lines[bar]!);
+  if (!tabs || !tabs[tabs.length - 1]!.lit) return null;
+  let end = last;
+  while (end > bar && blank(texts[end - 1]!)) end--;
+  // Found from the bottom: an answer of several lines may hold a `1. …` of its own.
+  const first = findRowBack(texts, (t) => optionRow(t, "❯")?.label === "Submit answers", end);
+  const scan = first <= bar ? null : scanOptions(texts, first, "❯");
+  if (!scan || scan.end !== end || scan.options.map((o) => o.label).join("\n") !== "Submit answers\nCancel") return null;
+  const title = "Review your answers";
+  const detail = block(texts, bar + 1, first, 2);
+  if (!detail) return null;
+  const options = scan.options.map((o) => cardOption(o));
+  return { kind: "question", title, detail, options, fingerprint: fingerprint([title, detail, ...options.map((o) => o.label)]), ...highlighted(scan.options) };
+}
+
 const TRUST_HEAD = "Accessing workspace:";
-const TRUST_FOOTER = "Enter to confirm · Esc to cancel";
+const TRUST_FOOTERS = ["Enter to confirm · Esc to cancel", "enter to confirm · esc to cancel"];
+/** 2.1.341, a folder inside a git repository: trusting it trusts the whole repository, which the card says. */
+const TRUST_REPO = "This folder is part of the repository at:";
 /** A row of the trust question's list: `❯` on the highlighted one, no number on any. */
 const TRUST_ROW = /^ ([❯ ]) (\S.*)$/u;
 
@@ -553,7 +700,7 @@ const TRUST_ROW = /^ ([❯ ]) (\S.*)$/u;
  */
 function trust(texts: string[]): Card | null {
   const foot = footerOf(texts);
-  if (!foot || foot.text !== TRUST_FOOTER) return null;
+  if (!foot || !TRUST_FOOTERS.includes(foot.text)) return null;
   const last = foot.at;
   const head = findRowBack(texts, (t) => t.trim() === TRUST_HEAD, last);
   if (head < 0) return null;
@@ -573,10 +720,73 @@ function trust(texts: string[]): Card | null {
   const below = from < 0 ? -1 : findRow(texts, blank, from + 1, top);
   const folder = from < 0 || below < 0 ? "" : texts.slice(from, below).map((t) => t.trim()).join("");
   if (!folder) return null;
+  // The repository and what trusting it means: the paragraph from its heading to the list, in Claude's words.
+  const at = findRow(texts, (t) => t.trim() === TRUST_REPO, below, top);
+  // The path wraps across rows in a narrow pane (joined with nothing, as the folder's are), then `Saying yes …`.
+  const repo = at < 0 ? [] : texts.slice(at + 1, top).filter((t) => !blank(t)).map((t) => t.trim());
+  const saying = repo.findIndex((t) => t.startsWith("Saying yes"));
+  if (at >= 0 && saying < 1) return null;
+  const description = at < 0 ? undefined : `${TRUST_REPO} ${repo.slice(0, saying).join("")}. ${repo.slice(saying).join(" ")}`;
   return {
-    kind: "trust", title: "Trust this folder?", detail: folder,
+    kind: "trust", title: "Trust this folder?", detail: folder, ...(description ? { description } : {}),
     options: [yes, no].map((o) => ({ index: o.index, label: o.label })),
-    fingerprint: fingerprint(["trust", folder, ...opts.map((o) => o.label)]), selected: opts.find((o) => o.selected)!.index,
+    fingerprint: fingerprint(["trust", folder, ...(description ? [description] : []), ...opts.map((o) => o.label)]), selected: opts.find((o) => o.selected)!.index,
+  };
+}
+
+// --- 2.1.341: a conversation started on another account (measured 2026-12-10) ---
+//
+// Resumed under another login (Change account forks it there), Claude asks before it sends anything: under a `▔`
+// border, `This session belongs to another account`, who started it and who is logged in, then `❯ Exit Claude Code`,
+// `Change login`, `Copy to <account> and continue`, unnumbered (the arrows and Enter choose), over `enter to confirm ·
+// esc to exit`. Esc there quits Claude: the card has no way to send it. Copy asks again, Go Back highlighted:
+// `Copy this session to <account>?`, that it shares the history and the files Claude read, `Continue` / `Go Back`.
+const ACCOUNT_TITLE = "This session belongs to another account";
+const ACCOUNT_FOOTER = "enter to confirm · esc to exit";
+const ACCOUNT_COPY = /^Copy to (.+) and continue$/u;
+const COPY_ASK = /^Copy this session to (.+)\?$/u;
+const COPY_FOOTER = "enter to confirm · esc to cancel";
+/** A row of its list: `❯` on the highlighted one, no number on any. */
+const ACCOUNT_ROW = /^ {2}([❯ ]) (\S.*)$/u;
+
+export function accountDialog(texts: string[]): Card | null {
+  const foot = footerOf(texts);
+  const copying = foot?.text === COPY_FOOTER;
+  if (!foot || (!copying && foot.text !== ACCOUNT_FOOTER)) return null;
+  let end = foot.at;
+  while (end > 0 && blank(texts[end - 1]!)) end--;
+  let top = end;
+  while (top > 0 && !blank(texts[top - 1]!)) top--;
+  const rows = texts.slice(top, end).map((t) => ACCOUNT_ROW.exec(t));
+  if (rows.length < 2 || rows.some((m) => !m) || rows.filter((m) => m![1] === "❯").length !== 1) return null;
+  const opts = rows.map((m, k) => ({ index: k + 1, label: m![2]!.trim(), selected: m![1] === "❯" }));
+  const border = findRowBack(texts, (t) => isRule(t, "▔"), top);
+  const head = border < 0 ? -1 : nextFilled(texts, border + 1, top);
+  if (head < 0) return null;
+  const title = texts[head]!.trim();
+  // Between the title and the list: what Claude says, indented as the dialog is, and nothing else.
+  const said = texts.slice(head + 1, top).filter((t) => !blank(t));
+  if (said.length === 0 || said.some((t) => indentOf(t) < 2)) return null;
+  const labels = opts.map((o) => o.label);
+  let options: CardOption[];
+  let detail: string | undefined;
+  let description: string | undefined;
+  if (!copying) {
+    const copy = opts.find((o) => ACCOUNT_COPY.test(o.label));
+    const login = opts.find((o) => o.label === "Change login");
+    const exit = opts.find((o) => o.label === "Exit Claude Code");
+    if (title !== ACCOUNT_TITLE || opts.length !== 3 || !copy || !login || !exit) return null;
+    // `Started as    another account`: the label's padding squeezed.
+    detail = said.map((t) => t.trim().replace(/ {2,}/gu, ": ")).join("\n");
+    options = [{ index: copy.index, label: copy.label }, { index: login.index, label: login.label, secondary: true }, { index: exit.index, label: exit.label, secondary: true }];
+  } else {
+    if (!COPY_ASK.test(title) || labels.join("\n") !== "Continue\nGo Back") return null;
+    description = said.map((t) => t.trim()).join(" ");
+    options = opts.map((o) => ({ index: o.index, label: o.label }));
+  }
+  return {
+    kind: "account", title, ...(description ? { description } : {}), ...(detail ? { detail } : {}), options,
+    fingerprint: fingerprint(["account", title, ...said.map((t) => t.trim()), ...labels]), selected: opts.find((o) => o.selected)!.index,
   };
 }
 
@@ -617,15 +827,27 @@ export function exitDialog(texts: string[]): Card | null {
   };
 }
 
+/**
+ * A named session's titled rule, which 2.1.341 draws as the screen's last row right under a dialog's footer, left out:
+ * it is the prompt box's, not the dialog's.
+ */
+function untitled(texts: string[]): string[] {
+  const last = lastFilled(texts);
+  if (last < 1 || !titledRule(texts[last]!) || blank(texts[last - 1]!)) return texts;
+  return [...texts.slice(0, last), ...texts.slice(last).map(() => "")];
+}
+
 function readPane(ansi: string): PaneRead {
   try {
     const lines = paneLines(ansi);
-    const texts = lines.map((l) => l.text.trimEnd());
-    const box = inputBox(texts);
-    if (box) return { dialog: null, unrecognised: false, ...draftIn(lines, texts, box), working: workingAround(texts, box) };
-    const dialog = permission(lines, texts) ?? plan(lines, texts) ?? question(lines, texts) ?? review(lines, texts) ?? trust(texts) ?? exitDialog(texts);
+    const shown = lines.map((l) => l.text.trimEnd());
+    const box = inputBox(shown);
+    if (box) return { dialog: null, unrecognised: false, ...draftIn(lines, shown, box), working: workingAround(shown, box) };
+    const texts = untitled(shown);
+    const dialog = permission(lines, texts) ?? plan(lines, texts) ?? question(lines, texts) ?? askQuestion(lines, texts) ?? review(lines, texts)
+      ?? askReview(lines, texts) ?? trust(texts) ?? exitDialog(texts) ?? accountDialog(texts);
     if (dialog) return { dialog, unrecognised: false, draft: "unknown", working: false };
-    const field = permission(lines, texts, true) ?? plan(lines, texts, true) ?? question(lines, texts, true);
+    const field = permission(lines, texts, true) ?? plan(lines, texts, true) ?? question(lines, texts, true) ?? askQuestion(lines, texts, true);
     return field ? { ...UNREADABLE, field: { fingerprint: field.fingerprint, text: field.words ?? "" } } : { ...UNREADABLE };
   } catch {
     return { ...UNREADABLE };
@@ -647,7 +869,8 @@ function downTo(card: Card, to: number): string[] | null {
 }
 
 function keysFor(card: Card, option: number, hasText: boolean): KeyPlan | null {
-  if (card.kind === "trust") {
+  // Unnumbered lists: the arrows and Enter. Never Escape, which on the account question quits Claude.
+  if (card.kind === "trust" || card.kind === "account") {
     const keys = hasText ? null : arrowsTo(card, option);
     return keys ? { keys } : null;
   }

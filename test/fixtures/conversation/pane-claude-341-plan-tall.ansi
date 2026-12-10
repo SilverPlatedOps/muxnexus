@@ -1,0 +1,40 @@
+
+[38;5;246m  ⎿  /plan to preview[39m
+[38;5;153m▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+[39m   [1m[38;5;153mReady to code?[0m
+   [38;5;246mHere is Claude's plan:[39m
+
+  [38;5;239m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌[39m
+   [1;3;4mAdd "gamma" as a second line in notes.txt[0m
+
+   [1mContext[0m
+
+   [38;5;153m/Users/demo/.cache/demo-project/notes.txt[39m currently holds [38;5;153malpha[39m on line 1. The request is
+   to add [38;5;153mgamma[39m on line 2. The file's second line is shown as empty, so it may hold a stray blank
+   line that should be replaced or kept.
+
+   [1mSteps[0m
+
+   1. Confirm the exact current content of notes.txt (check for a trailing newline or an existing
+      blank line 2, e.g. [38;5;153mcat -A notes.txt[39m).
+   2. Set line 2 to [38;5;153mgamma[39m: replace the blank line if one exists, otherwise append [38;5;153mgamma[39m after
+      [38;5;153malpha[39m with a newline.
+   3. Read the file back and confirm it reads [38;5;153malpha[39m then [38;5;153mgamma[39m with nothing else.
+
+   [1mVerification[0m
+
+   - [38;5;153mcat -A notes.txt[39m shows exactly [38;5;153malpha$[39m and [38;5;153mgamma$[39m, with no extra blank line.
+
+   [1mOpen question[0m
+
+   - Should the existing empty line 2 be replaced by [38;5;153mgamma[39m, or should [38;5;153mgamma[39m be added after it as
+     line 3?
+  [38;5;153m────────────────────────────────────────────────────────────────────────────────────────────────[39m
+   Would you like to proceed?
+
+   [38;5;153m❯[39m [38;5;246m1. [38;5;153mYes, and use auto mode[39m
+     [38;5;246m2. [39mYes, manually approve edits
+     [38;5;246m3. Tell Claude what to change[39m
+        [38;5;246mshift+tab to approve with this feedback[39m
+
+   [38;5;246mctrl+g to edit in Vim · …lable-lynx-of-b2cbeee4-e093-4d3b-97ab-574606873ba2.md · esc to cancel[39m
