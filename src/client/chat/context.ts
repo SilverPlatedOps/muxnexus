@@ -17,6 +17,8 @@ function button(text: string, action: () => void) {
 /** Task controls keep user-owned context separate from the message transcript. */
 export function createChatContext(send: (m: ClientMessage) => boolean) {
   const el = node("section", "chat-context");
+  /** What is used now and then (Hand off, Context sent): Chat info puts it under Advanced. */
+  const advanced = node("div", "chat-context-advanced");
   let chat: Chat | null = null;
   let signature = "";
   let briefOpen = false;
@@ -127,20 +129,22 @@ export function createChatContext(send: (m: ClientMessage) => boolean) {
     question.focus();
   }
   return {
-    el, handoff,
+    el, advanced, handoff,
     shareBrief(text: string) { editBrief(text); },
+    editBrief() { editBrief(); },
     failed(message: string) { pending?.fail(message); pending = null; },
     update(next: Chat | null) {
       if (next && pending?.chatId === next.id && pending.acknowledged(next)) pending.done();
       if (contextChat === next?.id) {
         briefOpen = el.querySelector<HTMLDetailsElement>(".chat-brief-preview")?.open ?? briefOpen;
-        statsOpen = el.querySelector<HTMLDetailsElement>(".chat-context-stats")?.open ?? statsOpen;
+        statsOpen = advanced.querySelector<HTMLDetailsElement>(".chat-context-stats")?.open ?? statsOpen;
       }
       chat = next;
       if (contextChat !== next?.id) { briefOpen = false; statsOpen = false; contextChat = next?.id ?? null; }
       const key = JSON.stringify(next ? [next.id, next.mode, next.brief, next.round, next.members.map((m) => [m.handle, m.left, m.modeSent, m.briefSent, m.payload])] : null);
       if (key === signature) return; signature = key;
       el.replaceChildren(); el.hidden = !next;
+      advanced.replaceChildren();
       if (!next) return;
       const select = node("select", "chat-mode"); select.setAttribute("aria-label", "Chat activity");
       for (const mode of ["general", ...CHAT_MODES]) {
@@ -155,7 +159,8 @@ export function createChatContext(send: (m: ClientMessage) => boolean) {
       const hand = button("Hand off…", () => handoff());
       hand.disabled = next.round?.state === "open" || !next.members.some((m) => m.kind !== "user" && !m.left);
       if (hand.disabled) hand.title = next.round?.state === "open" ? "Reveal the independent round before sharing context" : "Add an agent first";
-      el.append(node("h3", "chat-details-label", "Mode"), select, node("h3", "chat-details-label", "Brief and handoff"), brief, hand);
+      el.append(node("h3", "chat-details-label", "Mode"), select, node("h3", "chat-details-label", "Brief"), brief);
+      advanced.append(hand);
       if (next.mode === "investigate" || next.round?.state === "open") {
         const round = button(next.round?.state === "open" ? "Reveal answers" : "Independent round…", () => {
           if (next.round?.state === "open") send({ t: "chat-round", id: next.id, action: "end" }); else startRound();
@@ -171,7 +176,7 @@ export function createChatContext(send: (m: ClientMessage) => boolean) {
         const stats = node("details", "chat-context-stats"); stats.open = statsOpen; stats.ontoggle = () => { statsOpen = stats.open; }; stats.append(node("summary", "", "Context sent"));
         for (const m of measured) stats.append(node("p", "chat-task-hint", `${m.handle}: ${m.payload!.count} wakes · ${m.payload!.bytes.toLocaleString()} bytes total · ${m.payload!.last.toLocaleString()} bytes last wake`));
         stats.append(node("p", "chat-task-hint", "UTF-8 payload bytes from muxnexus, not tokens or the agent’s full context. Recorded from this update onward."));
-        el.append(stats);
+        advanced.append(stats);
       }
       if (next.brief?.text) {
         const details = node("details", "chat-brief-preview"); details.open = briefOpen; details.ontoggle = () => { briefOpen = details.open; }; details.append(node("summary", "", "Task brief"), renderMarkdown(next.brief.text));

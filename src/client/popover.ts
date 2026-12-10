@@ -69,6 +69,10 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
   return e;
 }
 
+/** Narrower than this, a menu is a sheet from the bottom edge (a phone held upright); wider, a popover. */
+const SHEET_BELOW = 600;
+const asSheet = (): boolean => innerWidth < SHEET_BELOW;
+
 /** A pointer that hovers (a mouse, a trackpad): where a keyboard or mouse shortcut means something. */
 const hovers = (): boolean => matchMedia("(hover: hover)").matches;
 
@@ -171,8 +175,18 @@ export function openMenu(at: Anchor, menu: Menu, pick: Pick): () => void {
     for (const item of section) box.append(button(item, 0));
   });
 
+  // A phone: the menu comes up from the bottom edge, the width of the screen, with Cancel -- not a small box
+  // hanging from a corner button. Wider, it hangs from its button (or the pointer).
+  const sheet = asSheet();
+  if (sheet) {
+    box.classList.add("sheet");
+    const cancel = el("button", "pop-cancel", "Cancel");
+    cancel.type = "button";
+    cancel.onclick = (e) => { e.stopPropagation(); close(); opener?.focus(); };
+    box.append(cancel);
+  }
   document.body.append(box);
-  placeAt(box, at);
+  if (!sheet) placeAt(box, at);
   // The button it hangs from looks pressed; a right-click has no button.
   if (at instanceof HTMLElement) at.classList.add("menu-open");
 

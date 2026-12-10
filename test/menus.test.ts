@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { agentMenu, chatMenu, groupMenu, memberMenu, workspaceMenu, type AgentTarget, type Menu } from "../src/client/menus";
+import { agentMenu, chatMenu, groupMenu, memberAgentMenu, memberMenu, workspaceMenu, type AgentTarget, type Menu } from "../src/client/menus";
 
 const labels = (m: Menu) => m.sections.map((s) => s.map((i) => i.label));
 const elf: AgentTarget = { name: "ELF", kind: "claude", account: "work", folder: "~/github/elf-api", isWorkspace: true, current: true, archived: false, beside: true };
@@ -37,10 +37,11 @@ test("archived workspace offers Unarchive; kill confirms in words", () => {
 
 test("member menu: chat items first, agent part without Note; gone member shrinks", () => {
   const m = memberMenu({ handle: "claude2", role: "author", present: true, agent: { ...elf, current: false } });
-  expect(labels(m)[0]).toEqual(["Note", "Terminal", "Change role…", "Replace…", "Remove from chat…"]);
-  expect(m.sections[0][2].hint).toBe("author");
-  expect(m.sections.flat().filter((i) => i.action === "note")).toHaveLength(0);
-  expect(m.sections.flat().find((i) => i.action === "kill")!.confirm).toEndWith("It also leaves the chat.");
+  expect(labels(m)).toEqual([["Open agent", "Agent note"], ["Change role…", "Replace…", "Remove from chat…"], ["Agent details…"]]);
+  expect(m.sections[1][0].hint).toBe("author");
+  const details = memberAgentMenu({ handle: "claude2" }, { ...elf, current: false });
+  expect(details.sections.flat().filter((i) => i.action === "note")).toHaveLength(0);
+  expect(details.sections.flat().find((i) => i.action === "kill")!.confirm).toEndWith("It also leaves the chat.");
   expect(m.sections.flat().find((i) => i.action === "remove")!.confirm).toBe("Remove claude2 from this chat?");
   expect(labels(memberMenu({ handle: "x", present: false, agent: null }))).toEqual([["Reconnect", "Replace…", "Remove from chat…"]]);
 });
@@ -52,9 +53,10 @@ test("workspace, group and chat menus", () => {
   expect(ws.sub).toBe("Workspace · 2 tabs");
   expect(labels(groupMenu({ name: "Work", folded: false }))).toEqual([["New agent in this group…"], ["Rename group…"], ["Fold"]]);
   expect(labels(groupMenu({ name: "Work", folded: true }))[2]).toEqual(["Unfold"]);
-  expect(labels(chatMenu({ name: "storefront", archived: false, current: false, members: 2 }))).toEqual([["Open"], ["Chat notes", "Settings"], ["Rename…"], ["Archive"], ["Delete…"]]);
+  expect(labels(chatMenu({ name: "storefront", archived: false, current: false, members: 2 }))).toEqual([["Open"], ["Chat notes", "Chat info"], ["Rename…"], ["Archive chat"], ["Delete…"]]);
+  expect(labels(chatMenu({ name: "storefront", archived: false, current: true, members: 2, header: true }))).toEqual([["Chat notes", "Shared brief…"], ["Archive chat"]]);
   const archived = chatMenu({ name: "old", archived: true, current: true, members: 1, shutdown: "Also shut down claude1" });
-  expect(labels(archived)).toEqual([["Chat notes", "Settings"], ["Rename…"], ["Reopen"], ["Delete…"]]);
+  expect(labels(archived)).toEqual([["Chat notes", "Chat info"], ["Rename…"], ["Reopen"], ["Delete…"]]);
   expect(archived.sections.at(-1)![0]).toMatchObject({ option: "Also shut down claude1", confirmLabel: "Delete", confirm: 'Delete "old" for good? Its messages go. Its agents keep running.' });
 });
 

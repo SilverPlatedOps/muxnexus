@@ -708,11 +708,11 @@ topMenu.onclick = () => {
 
 /** The title bar's switch to the other view, first, wherever chat is in use on this device (`offersViewSwitch`). */
 function withViewSwitch(tools: MenuExtra | undefined): MenuExtra | undefined {
-  const notify: MenuExtra["items"] = pushKey === null ? [] : [{ action: "notify", label: pushOn ? "Turn off notifications" : "Notify me on this device", hint: pushOn ? "this device" : "when an agent needs you" }];
-  const pick = (action: MenuAction) => (action === "notify" ? (toggleNotifications(), true) : tools?.pick(action) ?? false);
-  if (!offersViewSwitch(pageView)) return notify.length ? { items: [...notify, ...(tools?.items ?? [])], pick } : tools;
+  // This device's notifications live in Settings, with the other things set once per device.
+  const pick = (action: MenuAction) => tools?.pick(action) ?? false;
+  if (!offersViewSwitch(pageView)) return tools;
   return {
-    items: [{ action: "switch-view", label: convMode ? "Show as terminal" : "Show as chat", hint: "this workspace" }, ...notify, ...(tools?.items ?? [])],
+    items: [{ action: "switch-view", label: convMode ? "Show as terminal" : "Show as chat", hint: "this workspace" }, ...(tools?.items ?? [])],
     pick: (action) => (action === "switch-view" ? (switchView(), true) : pick(action)),
   };
 }
@@ -731,22 +731,21 @@ async function askPush() {
   conn.send({ t: "push-key", ...(endpoint ? { endpoint } : {}) });
 }
 
-/** From the menu's tap: the permission prompt must come straight from it. */
-function toggleNotifications() {
+/** From Settings' tap: the permission prompt must come straight from it. Resolves once the answer is in. */
+function toggleNotifications(): Promise<void> {
   const blocked = pushBlocked();
-  if (blocked) return sidebar.toast(blocked);
+  if (blocked) { sidebar.toast(blocked); return Promise.resolve(); }
   if (pushOn) {
-    void turnOff().then((endpoint) => {
+    return turnOff().then((endpoint) => {
       if (endpoint) conn.send({ t: "push-unsubscribe", endpoint });
       pushOn = false;
       sidebar.toast("Notifications off on this device");
     }, (e: Error) => sidebar.toast(e.message));
-    return;
   }
   const key = pushKey;
-  if (!key) return;
+  if (!key) return Promise.resolve();
   pushAsked = true;
-  void turnOn(key).then((subscription) => {
+  return turnOn(key).then((subscription) => {
     conn.send({ t: "push-subscribe", subscription });
   }, (e: Error) => sidebar.toast(e.message || "Couldn't turn notifications on"));
 }
@@ -1155,6 +1154,7 @@ const conn = new Connection(wsUrl, {
       case "push-key":
         pushKey = m.key;
         pushOn = m.on === true;
+        displayDialog?.notified();
         // Subscribed here but unknown to the server (its file was lost): told again, quietly.
         if (pushKey && !pushOn) void currentSubscription().then((sub) => { if (sub) conn.send({ t: "push-subscribe", subscription: sub }); }).catch(() => {});
         break;
@@ -1162,6 +1162,7 @@ const conn = new Connection(wsUrl, {
         if (m.ok) {
           const was = pushOn;
           pushOn = m.on;
+          displayDialog?.notified();
           if (m.on && !was && pushAsked) sidebar.toast("Notifications on: you'll hear when an agent needs you or finishes a long turn");
         } else if (pushAsked) sidebar.toast(m.error ?? "Couldn't turn notifications on");
         pushAsked = false;
@@ -1299,7 +1300,10 @@ displayBtn.onclick = () => {
     paintAll();
     renderUsage(usageEl, usageSources);
     syncSystem();
-  }, (m) => { conn.send(m); });
+  }, (m) => { conn.send(m); }, {
+    state: () => (pushKey === null ? null : pushOn ? "on" : "off"),
+    toggle: toggleNotifications,
+  });
 };
 overlay.onclick = () => setDrawer(false);
 emptyNew.onclick = () => {

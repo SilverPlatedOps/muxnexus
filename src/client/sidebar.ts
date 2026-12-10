@@ -452,7 +452,19 @@ export function createSidebar(
     head.onclick = () => {
       collapsed.toggle(key); // redraws through the subscription
     };
-    if (!opts.archive) onContextMenu(head, (at) => actions.openGroupMenu(category, at));
+    if (!opts.archive) {
+      onContextMenu(head, (at) => actions.openGroupMenu(category, at));
+      // A finger has no right-click: the header's menu has a ⋯ of its own.
+      const more = el("span", "cat-more");
+      more.innerHTML = ICON.dots;
+      more.setAttribute("role", "button");
+      more.tabIndex = 0;
+      more.setAttribute("aria-label", `${category} menu`);
+      more.title = "Menu (or right-click the header)";
+      more.onclick = (e) => { e.stopPropagation(); actions.openGroupMenu(category, more); };
+      more.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); actions.openGroupMenu(category, more); } };
+      head.append(more);
+    }
     section.append(head);
     if (!folded) block.sessions.forEach((row, i) => section.append(renderRow(row, i)));
     return section;

@@ -214,6 +214,11 @@ export function openNewAgent(host: HTMLElement, o: NewAgentOpts): NewAgentHandle
     if (note) f.append(note);
     return f;
   };
+  // Name, group and account have good defaults (from the folder and the group): folded, said on the fold.
+  const options = el("details", "na-options");
+  const optionsSum = el("span", "na-note na-options-sum");
+  const summary = el("summary", "na-options-head");
+  summary.append(el("span", "na-label", "Options"), optionsSum);
   const name = el("input", "na-input");
   name.setAttribute("aria-label", "Name");
   name.spellcheck = false;
@@ -223,7 +228,7 @@ export function openNewAgent(host: HTMLElement, o: NewAgentOpts): NewAgentHandle
   folder.spellcheck = false;
   folder.value = recents[0] ?? "";
   const chips = el("div", "na-chips");
-  const paintName = () => { name.placeholder = nameFromFolder(folder.value) || "name"; };
+  const paintName = () => { name.placeholder = nameFromFolder(folder.value) || "name"; paintOptions(); };
   for (const f of recents) {
     const c = el("button", "na-chip", nameFromFolder(f) || f);
     c.type = "button";
@@ -277,7 +282,16 @@ export function openNewAgent(host: HTMLElement, o: NewAgentOpts): NewAgentHandle
     }
     accountNote.textContent = state.agent === "claude" && state.profile && !state.profileChosen ? `From the group: ${state.group} spends ${state.profile}` : "";
     where.textContent = `Opens as a new workspace${state.group ? ` in ${state.group}` : ""}`;
+    paintOptions();
   }
+  /** What the folded options come to, said on their fold: the name, the group, the account. */
+  function paintOptions() {
+    const n = name.value.trim() || nameFromFolder(folder.value) || "a name from the folder";
+    const acct = state.agent === "claude" ? state.profile ?? "the group's account" : state.agent === "codex" ? "its own login" : "";
+    optionsSum.textContent = [`"${n}"`, state.group ? `in ${state.group}` : "no group", acct].filter(Boolean).join(" · ");
+  }
+
+  name.addEventListener("input", () => paintOptions());
 
   const foot = el("div", "na-foot");
   const where = el("span", "na-note");
@@ -288,7 +302,7 @@ export function openNewAgent(host: HTMLElement, o: NewAgentOpts): NewAgentHandle
   start.type = "button";
   const go = () => {
     const r = buildRequest({ name: name.value, folder: folder.value, group: state.group, agent: state.agent, profile: state.profile });
-    if (!r) { name.focus(); return; }
+    if (!r) { options.open = true; name.focus(); return; }
     rememberFolder(folder.value);
     close();
     o.submit(r);
@@ -296,13 +310,12 @@ export function openNewAgent(host: HTMLElement, o: NewAgentOpts): NewAgentHandle
   start.onclick = go;
   foot.append(where, cancel, start);
 
+  options.append(summary, field("Name", name), field("Group", groups), field("Account", account, accountNote));
   box.append(
     head,
-    field("Name", name),
     field("Agent", kinds),
     field("Folder", picker.el, chips),
-    field("Group", groups),
-    field("Account", account, accountNote),
+    options,
     foot,
   );
   back.append(box);
@@ -318,6 +331,8 @@ export function openNewAgent(host: HTMLElement, o: NewAgentOpts): NewAgentHandle
   function close() { back.remove(); }
   back.onclick = (e) => { if (e.target === back) close(); };
   host.append(back);
-  name.focus();
+  // With a keyboard at hand, straight into the folder; on a phone, the kind first, so no keyboard springs up.
+  if (matchMedia("(hover: hover)").matches) folder.focus();
+  else (kinds.querySelector<HTMLElement>(".na-seg-btn.on") ?? kinds.querySelector<HTMLElement>("button"))?.focus();
   return { repos: picker.repos };
 }

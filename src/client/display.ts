@@ -211,6 +211,8 @@ export const ABOUT = {
 /** What the settings modal hears from the server while it is open. */
 export interface DisplayHandle {
   settings(s: ServerSettings, error?: string): void;
+  /** The server answered a turn on or off: the Notifications button says what is now true. */
+  notified(): void;
 }
 
 /**
@@ -292,7 +294,14 @@ function scanFoldersSection(send: (m: ClientMessage) => void): { el: HTMLElement
  * saved beside the server, so every device sees the same. `onChange` is told
  * after every switch, to redraw whatever wears the marks.
  */
-export function openDisplay(host: HTMLElement, onChange: () => void, send: (m: ClientMessage) => void): DisplayHandle {
+/** This device's notifications, as the page knows them: null while the server offers none. */
+export interface NotifySwitch {
+  state(): "on" | "off" | null;
+  /** From the tap itself: the permission prompt must come straight from it. Resolves once the answer is in. */
+  toggle(): Promise<void>;
+}
+
+export function openDisplay(host: HTMLElement, onChange: () => void, send: (m: ClientMessage) => void, notify?: NotifySwitch): DisplayHandle {
   const back = el("div", "modal-back");
   const box = el("div", "move display");
   box.setAttribute("role", "dialog");
@@ -312,6 +321,9 @@ export function openDisplay(host: HTMLElement, onChange: () => void, send: (m: C
     ["Shared checkout", "Two live agents working in one git checkout, marked on both", marksShown, setMarksShown],
     ["Memory on tabs", "Each tab's memory, and each workspace's total in the sidebar; the ranked list stays in System", memoryShown, setMemoryShown],
   ];
+  // The tab marks, folded: set once, rarely looked at again.
+  const marks = el("details", "display-marks");
+  marks.append(el("summary", "display-marks-sum", "Tab marks"));
   for (const [name, note, get, set] of rows) {
     const row = el("label", "display-row");
     const input = el("input");
@@ -321,7 +333,7 @@ export function openDisplay(host: HTMLElement, onChange: () => void, send: (m: C
     const text = el("span", "display-text");
     text.append(el("span", "move-opt-name", name), el("span", "move-opt-note", note));
     row.append(text, input);
-    box.append(row);
+    marks.append(row);
   }
 
   {
@@ -353,10 +365,28 @@ export function openDisplay(host: HTMLElement, onChange: () => void, send: (m: C
     }
     select.onchange = () => setDeviceView(select.value as DeviceView);
     const text = el("span", "display-text");
-    text.append(el("span", "move-opt-name", "On this device"), el("span", "move-opt-note", "Conversation shows each agent as a chat; Terminal is the desk's view. Takes effect when the page reloads. A workspace switched from its ⋯ menu keeps its own."));
+    text.append(el("span", "move-opt-name", "Open workspaces as"), el("span", "move-opt-note", "Conversation shows each agent as a chat; Terminal is the desk's view. Takes effect when the page reloads. A workspace switched from its Details… keeps its own."));
     row.append(text, select);
     box.append(row);
   }
+
+  let paintNotify = () => {};
+  if (notify && notify.state() !== null) {
+    // When an agent needs you and nobody is at the page: a notification on this device.
+    const row = el("div", "display-row");
+    const b = el("button", "btn display-btn");
+    b.type = "button";
+    const paint = () => { b.textContent = notify.state() === "on" ? "Turn off" : "Turn on"; };
+    paint();
+    paintNotify = paint;
+    // Turning on is done when the server says so (notified), not when the request leaves.
+    b.onclick = () => { b.disabled = true; void notify.toggle().finally(() => { b.disabled = false; paint(); }); };
+    const text = el("span", "display-text");
+    text.append(el("span", "move-opt-name", "Notifications"), el("span", "move-opt-note", "On this device, when an agent needs you and you are not at the page"));
+    row.append(text, b);
+    box.append(row);
+  }
+  box.append(marks);
   box.append(el("div", "move-cap display-cap", "THIS SERVER · SAME ON EVERY DEVICE"));
   const folders = scanFoldersSection(send);
   box.append(folders.el);
@@ -385,5 +415,5 @@ export function openDisplay(host: HTMLElement, onChange: () => void, send: (m: C
   document.addEventListener("keydown", esc);
   host.append(back);
   (box.querySelector("input") as HTMLInputElement | null)?.focus();
-  return { settings: folders.receive };
+  return { settings: folders.receive, notified: () => paintNotify() };
 }

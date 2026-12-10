@@ -547,6 +547,8 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
   }
 
   const MARK: Record<string, string> = { completed: "✓", in_progress: "◐", pending: "○" };
+  /** The plan's steps shown, across the sheet's redraws. */
+  let planOpen = false;
   function paintStatus() {
     const row = (label: string, ...value: (string | Node)[]) => {
       const r = el("div", "conv-status-row");
@@ -555,8 +557,37 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
       r.append(el("div", "conv-status-label", label), v);
       return r;
     };
+    // Three groups, in this order: what it stands at (read only), what you change often, then upkeep.
     const parts: HTMLElement[] = [];
     const s = status ?? {};
+    const group = (title: string, rows: HTMLElement[]) => { if (rows.length) parts.push(el("h3", "conv-status-group", title), ...rows); };
+    const now: HTMLElement[] = [];
+    if (s.context !== undefined) {
+      const of = s.window ? ` of ${s.window.toLocaleString()} (${Math.round((s.context / s.window) * 100)}%)` : "";
+      now.push(row("Context", `${s.context.toLocaleString()} tokens${of}`, el("div", "conv-status-dim", "what the last request sent the model")));
+    }
+    const quota = quotaNow();
+    if (quota) {
+      const v: (string | Node)[] = [`${quota.of} · ${quota.text} used`];
+      if (quota.resets) v.push(el("div", "conv-status-dim", `resets ${quota.resets}`));
+      now.push(row("Quota", ...v));
+    }
+    if (s.plan?.length) {
+      const p = planLine(s.plan);
+      const list = el("ol", "conv-plan");
+      for (const item of s.plan) {
+        const li = el("li", `conv-plan-item ${item.status}`);
+        li.append(el("span", "conv-plan-mark", MARK[item.status] ?? "○"), el("span", "conv-plan-text", item.text));
+        list.append(li);
+      }
+      // Folded: the count says where it stands, the steps are a tap away.
+      const fold = el("details", "conv-plan-fold");
+      fold.open = planOpen;
+      fold.ontoggle = () => { planOpen = fold.open; };
+      fold.append(el("summary", "", `${p.done} of ${p.total} done`), list);
+      now.push(row("Plan", fold));
+    }
+    const change: HTMLElement[] = [];
     if (s.model) {
       const v: (string | Node)[] = [`${modelName(s.model)}${s.effort ? ` · ${s.effort} effort` : ""}`, el("div", "conv-status-dim", s.model)];
       // Claude takes `/model <id>` and `/effort <level>` typed with their argument: no picker to answer.
@@ -564,7 +595,7 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
         v.push(choices("Model", CLAUDE_MODELS.map((m) => ({ label: modelName(m), on: s.model === m, text: `/model ${m}` }))));
         v.push(choices("Effort", EFFORTS.map((e) => ({ label: e, on: s.effort === e, text: `/effort ${e}` }))));
       }
-      parts.push(row("Model", ...v));
+      change.push(row("Model", ...v));
     }
     if (s.mode) {
       const next = button("conv-choice", "Next mode");
@@ -578,35 +609,19 @@ export function createConversationView(host: HTMLElement, deps: ConversationDeps
       };
       const box = el("div", "conv-choices");
       box.append(next);
-      parts.push(row("Mode", s.mode, el("div", "conv-status-dim", "what Claude may do without asking"), box));
+      change.push(row("Mode", s.mode, el("div", "conv-status-dim", "what Claude may do without asking"), box));
     }
-    if (agent === "claude" && shownWindow()?.conversation) parts.push(restartRow(row, s));
-    if (s.context !== undefined) {
-      const of = s.window ? ` of ${s.window.toLocaleString()} (${Math.round((s.context / s.window) * 100)}%)` : "";
-      parts.push(row("Context", `${s.context.toLocaleString()} tokens${of}`, el("div", "conv-status-dim", "what the last request sent the model")));
+    const id = windowId;
+    const maintenance: HTMLElement[] = [];
+    if (agent === "claude" && shownWindow()?.conversation) maintenance.push(restartRow(row, s));
+    if (deps.changeAccount && id && agent === "claude" && shownWindow()?.conversation) {
+      const move = button("conv-sheet-btn conv-status-move", "Change account…");
+      move.onclick = () => deps.changeAccount?.(id);
+      maintenance.push(row("Account", move));
     }
-    const quota = quotaNow();
-    if (quota) {
-      const v: (string | Node)[] = [`${quota.of} · ${quota.text} used`];
-      if (quota.resets) v.push(el("div", "conv-status-dim", `resets ${quota.resets}`));
-      const id = windowId;
-      if (deps.changeAccount && id && agent === "claude" && shownWindow()?.conversation) {
-        const move = button("conv-sheet-btn conv-status-move", "Move to another account…");
-        move.onclick = () => deps.changeAccount?.(id);
-        v.push(move);
-      }
-      parts.push(row("Quota", ...v));
-    }
-    if (s.plan?.length) {
-      const p = planLine(s.plan);
-      const list = el("ol", "conv-plan");
-      for (const item of s.plan) {
-        const li = el("li", `conv-plan-item ${item.status}`);
-        li.append(el("span", "conv-plan-mark", MARK[item.status] ?? "○"), el("span", "conv-plan-text", item.text));
-        list.append(li);
-      }
-      parts.push(row("Plan", `${p.done} of ${p.total} done`, list));
-    }
+    group("Now", now);
+    group("Change", change);
+    group("Upkeep", maintenance);
     statusPane.replaceChildren(...(parts.length ? parts : [sheetNote("Nothing read yet")]));
   }
 

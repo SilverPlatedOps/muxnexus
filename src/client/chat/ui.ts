@@ -35,7 +35,7 @@ import {
   withChips,
 } from "./model";
 import { inlineEdit } from "../inline-edit";
-import { chatMenu, memberMenu, type AgentTarget, type MenuAction } from "../menus";
+import { chatMenu, memberAgentMenu, memberMenu, type AgentTarget, type MenuAction } from "../menus";
 import { onContextMenu, onLongPress, openMenu, placeAt, type Anchor } from "../popover";
 import { copyText } from "../copy";
 import { openPicker } from "./picker";
@@ -209,7 +209,19 @@ export function createChatUI(els: ChatEls, host: ChatHost) {
     r.className = `row chat-row${c.id === openId && showing ? " current" : ""}${c.archived ? " archived" : ""}`;
     const glyph = c.glyph === "paused" ? el("span", "glyph paused", "‖") : el("span", `glyph ${c.glyph}`, GLYPH[c.glyph as keyof typeof GLYPH] ?? "");
     glyph.title = { input: "asking you", running: "agents working", unread: "new messages", seen: "quiet", paused: "paused: your turn" }[c.glyph];
-    if (r.dataset.content !== `${c.glyph}:${c.name}`) { r.replaceChildren(glyph, el("span", "label", c.name)); r.dataset.content = `${c.glyph}:${c.name}`; }
+    if (r.dataset.content !== `${c.glyph}:${c.name}`) {
+      // A finger has no right-click: the row's menu has a ⋯ of its own.
+      const more = el("span", "chat-row-more", "⋯");
+      more.setAttribute("role", "button");
+      more.setAttribute("aria-label", `${c.name} menu`);
+      more.title = "Menu (or right-click the row)";
+      more.tabIndex = 0;
+      const openMore = () => { const now = chats.find((x) => x.id === c.id); if (now) chatMenuAt(more, now, () => renameRow(r, now.id, now.name)); };
+      more.onclick = (e) => { e.stopPropagation(); openMore(); };
+      more.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); openMore(); } };
+      r.replaceChildren(glyph, el("span", "label", c.name), more);
+      r.dataset.content = `${c.glyph}:${c.name}`;
+    }
     r.title = "Double-click to rename";
     r.onclick = (e) => { if (e.detail > 1 || (openId === c.id && showing)) return; open(c.id); if (host.onPhone()) document.getElementById("drawer-close")?.click(); };
     r.ondblclick = (e) => { e.preventDefault(); e.stopPropagation(); renameRow(r, c.id, c.name); };
@@ -352,11 +364,18 @@ export function createChatUI(els: ChatEls, host: ChatHost) {
   /** Settings' own top and bottom: what the header's ⋯ used to hold (name, max replies; rules, archive, delete). */
   const basics = el("section", "chat-settings-basics");
   const ends = el("section", "chat-settings-ends");
-  setup.append(basics, context.el, detailsMembers, ends);
+  /** Max agent replies: with the mode and the brief, under Conversation. */
+  const capSlot = el("div", "chat-cap-slot");
+  /** Used now and then: house rules, hand off, what was sent. Folded. */
+  const advanced = el("details", "chat-advanced");
+  const rulesBtn = btn("chat-set-link", "House rules…", "The standing rules every agent here gets");
+  rulesBtn.onclick = () => showRules();
+  advanced.append(el("summary", "", "Advanced"), rulesBtn, context.advanced);
+  setup.append(basics, detailsMembers, el("h3", "chat-details-label", "Conversation"), capSlot, context.el, advanced, ends);
   let capInput: HTMLInputElement | null = null;
   notes.el.id = "chat-details-notes";
   notes.el.setAttribute("role", "tabpanel");
-  const tabBtns = ([["Settings", setup], ["Chat notes", notes.el]] as const).map(([label, panel], i) => {
+  const tabBtns = ([["Chat info", setup], ["Chat notes", notes.el]] as const).map(([label, panel], i) => {
     const b = btn("chat-details-tab", label, label === "Chat notes" ? "Your own notes on this chat; agents never get them" : "Name, max agent replies, mode, brief, rounds, members");
     b.setAttribute("role", "tab");
     b.setAttribute("aria-controls", panel.id);
@@ -529,6 +548,14 @@ export function createChatUI(els: ChatEls, host: ChatHost) {
   // Dragging the dock changes what the bar shows without the window resizing.
   new ResizeObserver(() => activity.update(chat, agents, switchesInView())).observe(agentBar);
 
+  /** Under the chat's name: how many agents, and who needs you or is working -- seen even when the switches don't fit. */
+  function roomLine(c: Chat): string {
+    const ms = c.members.filter((m) => m.kind !== "user" && !m.left);
+    const needs = ms.filter((m) => agents[m.handle]?.state === "input").length;
+    const working = ms.filter((m) => agents[m.handle]?.state === "running").length;
+    return [`${ms.length} ${ms.length === 1 ? "agent" : "agents"}`, needs ? `${needs} need${needs === 1 ? "s" : ""} you` : "", working ? `${working} working` : ""].filter(Boolean).join(" · ");
+  }
+
   function paintChat() {
     context.update(chat);
     notes.update(chat);
@@ -542,15 +569,17 @@ export function createChatUI(els: ChatEls, host: ChatHost) {
       strip.hidden = true;
       return;
     }
-    const nextHeader = JSON.stringify([chat.id, chat.name, chat.mode, chat.round, chat.members, agents, sideHandle, sideWindow, sideOn, detailsOpen, notesTab, chat.cap, chat.archived]);
+    const nextHeader = JSON.stringify([chat.id, chat.name, chat.mode, chat.round, chat.members, agents, sideHandle, sideWindow, sideOn, detailsOpen, notesTab, chat.cap, chat.archived, roomLine(chat)]);
     if (headerSignature !== nextHeader) {
     headerSignature = nextHeader;
-    const name = btn("chat-name", chat.name, "Double-click to rename (or use Rename in settings)");
-    name.ondblclick = (e) => { e.preventDefault(); e.stopPropagation(); renameAt(name, chat!.id, chat!.name); };
-    name.onclick = (e) => { if (e.detail === 0) { e.stopPropagation(); renameAt(name, chat!.id, chat!.name); } };
     const mode = chat.mode ? chat.mode[0]!.toUpperCase() + chat.mode.slice(1) : "General";
     const onSettings = detailsOpen && !notesTab;
-    const detailsBtn = btn(`chat-details-toggle${onSettings ? " on" : ""}`, "Settings", "Name, max agent replies, mode, brief, rounds, members");
+    // The name opens Chat info, as a chat app's does: the name, members, mode, brief, archive and delete live there.
+    const name = btn("chat-name", "", "Chat info: name, members, mode, brief");
+    name.append(el("span", "chat-name-text", chat.name), el("span", "chat-name-sub", roomLine(chat)));
+    name.setAttribute("aria-expanded", String(onSettings));
+    name.onclick = () => { if (onSettings) setDetails(false); else { setNotesTab(false); setDetails(true); } };
+    const detailsBtn = btn(`chat-details-toggle${onSettings ? " on" : ""}`, "Chat info", "Name, members, mode, brief, max agent replies");
     detailsBtn.append(el("span", "chat-details-mode", ` · ${mode}`));
     detailsBtn.setAttribute("aria-expanded", String(onSettings));
     detailsBtn.setAttribute("aria-controls", details.id);
@@ -566,9 +595,9 @@ export function createChatUI(els: ChatEls, host: ChatHost) {
     more.onclick = (e) => {
       e.stopPropagation();
       const c = chats.find((x) => x.id === chat!.id);
-      if (c) chatMenuAt(more, c, () => renameAt(name, c.id, c.name));
+      if (c) chatMenuAt(more, c, () => renameAt(name, c.id, c.name), true);
     };
-    onContextMenu(name, (at) => { const c = chats.find((x) => x.id === chat!.id); if (c) chatMenuAt(at, c, () => renameAt(name, c.id, c.name)); });
+    onContextMenu(name, (at) => { const c = chats.find((x) => x.id === chat!.id); if (c) chatMenuAt(at, c, () => renameAt(name, c.id, c.name), true); });
     const narrowSwitch = el("div", "chat-switch");
     if (sideWindow) {
       const a = btn(`seg${sideOn ? "" : " on"}`, "Chat");
@@ -608,7 +637,11 @@ export function createChatUI(els: ChatEls, host: ChatHost) {
     }
     const roster = membersMenu();
     roster.classList.add("chat-details-roster");
-    detailsMembers.replaceChildren(el("h3", "chat-details-label", "Members"), roster);
+    const add = btn("chat-member-add", "+ Add agent", "Add an agent to this chat");
+    add.onclick = () => addAgents();
+    const membersHead = el("div", "chat-details-head");
+    membersHead.append(el("h3", "chat-details-label", "Members"), add);
+    detailsMembers.replaceChildren(membersHead, roster);
     }
 
 
@@ -1016,7 +1049,10 @@ export function createChatUI(els: ChatEls, host: ChatHost) {
   function membersMenu(pickOnly = false): HTMLElement {
     const box = el("div", "chat-members-menu");
     if (!chat) return box;
-    for (const m of chat.members) {
+    // Who needs you first, then who is working: the rest keep the order they joined in.
+    const rank = (m: ChatMember) => (agents[m.handle]?.state === "input" ? 0 : agents[m.handle]?.state === "running" ? 1 : 2);
+    const listed = pickOnly ? chat.members : [...chat.members].sort((a, b) => rank(a) - rank(b));
+    for (const m of listed) {
       if (m.kind === "user" || m.left) continue;
       const live = agents[m.handle];
       const st = memberStatus(chat, m, live);
@@ -1056,11 +1092,6 @@ export function createChatUI(els: ChatEls, host: ChatHost) {
       }
       box.append(r);
     }
-    if (!pickOnly) {
-      const add = btn("chat-member-add", "+ Add an agent");
-      add.onclick = () => { closeMenu(); addAgents(); };
-      box.append(el("div", "chat-sep"), add);
-    }
     return box;
   }
 
@@ -1087,11 +1118,11 @@ export function createChatUI(els: ChatEls, host: ChatHost) {
   }
 
   /** A chat row's menu (right-click). Delete's "also shut down" needs the chat's members, so only the open one has it. */
-  function chatMenuAt(at: Anchor, c: ChatSummary, rename: () => void) {
+  function chatMenuAt(at: Anchor, c: ChatSummary, rename: () => void, header = false) {
     const isOpen = c.id === openId && chat?.id === c.id;
     const down = isOpen ? shutdownList(chat!, chats, agents).down : [];
     const shutdown = down.length ? `Also shut down ${down.join(", ")}: closes ${down.length === 1 ? "its tab" : "their tabs"}` : undefined;
-    openMenu(at, chatMenu({ name: c.name, archived: c.archived, current: isOpen && showing, members: c.members, ...(shutdown ? { shutdown } : {}) }), (action, { option }) => {
+    openMenu(at, chatMenu({ name: c.name, archived: c.archived, current: isOpen && showing, members: c.members, header, ...(shutdown ? { shutdown } : {}) }), (action, { option }) => {
       switch (action) {
         case "chat-open": return open(c.id);
         case "chat-notes":
@@ -1101,6 +1132,7 @@ export function createChatUI(els: ChatEls, host: ChatHost) {
           setDetails(true);
           return;
         case "chat-rename": return rename();
+        case "chat-brief": open(c.id); return context.editBrief();
         case "chat-archive": return void host.send({ t: "chat-archive", id: c.id, archived: true });
         case "chat-reopen": return void host.send({ t: "chat-archive", id: c.id, archived: false });
         case "chat-delete": return void host.send({ t: "chat-delete", id: c.id, closeTabs: option });
@@ -1114,7 +1146,7 @@ export function createChatUI(els: ChatEls, host: ChatHost) {
     if (!chat) return;
     const id = chat.id;
     const a = m.windowId ? host.agentFor(m.windowId) : null;
-    openMenu(at, memberMenu({ handle: m.handle, ...(m.role ? { role: m.role } : {}), present: a !== null, agent: a?.target ?? null }), (action) => {
+    const pick = (action: MenuAction): void => {
       switch (action) {
         case "member-note": return a?.pick("note");
         case "member-terminal": return openSide(m.handle);
@@ -1125,9 +1157,13 @@ export function createChatUI(els: ChatEls, host: ChatHost) {
         case "kill":
           host.send({ t: "chat-remove", id, handle: m.handle });
           return a?.pick("kill");
+        case "agent-details":
+          if (a) openMenu(at, memberAgentMenu(m, a.target), pick);
+          return;
         default: return a?.pick(action);
       }
-    });
+    };
+    openMenu(at, memberMenu({ handle: m.handle, ...(m.role ? { role: m.role } : {}), present: a !== null, agent: a?.target ?? null }), pick);
   }
 
   /** The role, edited in place on the member's row in Setup (opened for it if need be). */
@@ -1158,7 +1194,7 @@ export function createChatUI(els: ChatEls, host: ChatHost) {
     const sig = JSON.stringify([c.id, c.name, c.cap, c.archived]);
     if (sig === settingsSignature) return;
     // Typing in a field (the name, the number) holds the redraw; a pressed − or + doesn't.
-    const typing = document.activeElement instanceof HTMLInputElement && (basics.contains(document.activeElement) || ends.contains(document.activeElement));
+    const typing = document.activeElement instanceof HTMLInputElement && (basics.contains(document.activeElement) || capSlot.contains(document.activeElement) || ends.contains(document.activeElement));
     if (typing) return;
     if (ends.querySelector(".chat-set-confirm")) return;
     settingsSignature = sig;
@@ -1184,10 +1220,9 @@ export function createChatUI(els: ChatEls, host: ChatHost) {
     inc.onclick = () => setCap(c.cap + 1);
     inc.disabled = c.cap >= 50;
     capRow.append(capText, dec, val, inc);
-    basics.replaceChildren(nameRow, capRow);
+    basics.replaceChildren(nameRow);
+    capSlot.replaceChildren(capRow);
 
-    const rules = btn("chat-set-link", "House rules…", "The standing rules every agent here gets");
-    rules.onclick = () => showRules();
     const archive = btn("chat-btn", c.archived ? "Reopen chat" : "Archive chat");
     archive.onclick = () => host.send({ t: "chat-archive", id: c.id, archived: !c.archived });
     const del = btn("chat-btn danger", "Delete chat…");
@@ -1214,7 +1249,7 @@ export function createChatUI(els: ChatEls, host: ChatHost) {
       no.focus();
     };
     buttons.append(archive, del);
-    ends.replaceChildren(rules, buttons);
+    ends.replaceChildren(buttons);
   }
 
   function renameAt(anchor: HTMLElement, id: string, name: string) {

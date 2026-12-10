@@ -16,8 +16,8 @@ export type MenuAction =
   | "open" | "open-beside" | "note" | "new-tab-claude" | "new-tab-codex" | "new-tab-shell"
   | "start-chat" | "change-account" | "rename" | "move-group" | "archive" | "unarchive" | "kill"
   | "kill-workspace" | "new-agent-in-group" | "rename-group" | "fold" | "unfold"
-  | "chat-open" | "chat-notes" | "chat-settings" | "chat-rename" | "chat-archive" | "chat-reopen" | "chat-delete"
-  | "member-note" | "member-terminal" | "change-role" | "replace" | "remove" | "reconnect"
+  | "chat-open" | "chat-notes" | "chat-settings" | "chat-rename" | "chat-archive" | "chat-reopen" | "chat-delete" | "chat-brief"
+  | "member-note" | "member-terminal" | "change-role" | "replace" | "remove" | "reconnect" | "agent-details"
   // The conversation view's menu (conversation/view.ts).
   | "screen" | "links" | "search" | "changes"
   // The title bar's switch between the conversation and the terminal (app.ts), and this device's notifications.
@@ -141,15 +141,24 @@ export function groupMenu(g: { name: string; folded: boolean }): Menu {
   };
 }
 
-export function chatMenu(c: { name: string; archived: boolean; current: boolean; members: number; shutdown?: string }): Menu {
+export function chatMenu(c: { name: string; archived: boolean; current: boolean; members: number; shutdown?: string; header?: boolean }): Menu {
+  const archive: MenuItem = c.archived ? { action: "chat-reopen", label: "Reopen" } : { action: "chat-archive", label: "Archive chat" };
+  // The open chat's own ⋯: its name opens Chat info (name, members, delete), so the ⋯ keeps what is reached for while talking.
+  if (c.header) {
+    return {
+      title: c.name,
+      sub: `Chat · ${c.members} ${c.members === 1 ? "agent" : "agents"}`,
+      sections: [[{ action: "chat-notes", label: "Chat notes" }, { action: "chat-brief", label: "Shared brief…" }], [archive]],
+    };
+  }
   return {
     title: c.name,
     sub: `Chat · ${c.members} ${c.members === 1 ? "agent" : "agents"}`,
     sections: sections(
       [!c.current && { action: "chat-open", label: "Open" }],
-      [{ action: "chat-notes", label: "Chat notes" }, { action: "chat-settings", label: "Settings" }],
+      [{ action: "chat-notes", label: "Chat notes" }, { action: "chat-settings", label: "Chat info" }],
       [{ action: "chat-rename", label: "Rename…", keys: "dbl-click" }],
-      [c.archived ? { action: "chat-reopen", label: "Reopen" } : { action: "chat-archive", label: "Archive" }],
+      [archive],
       [{
         action: "chat-delete", label: "Delete…", danger: true, confirmLabel: "Delete",
         confirm: `Delete "${c.name}" for good? Its messages go. Its agents keep running.`,
@@ -166,18 +175,19 @@ export function memberMenu(m: { handle: string; role?: string; present: boolean;
     return { title: m.handle, sub: "Its tab is gone", sections: [[{ action: "reconnect", label: "Reconnect" }, replace, remove]] };
   }
   const a = m.agent;
+  // What it is in this chat, then one row to the agent's own menu (its account, name, group, kill), a level down.
   return {
     title: m.handle,
     sub: [KIND[a.kind], a.name, m.role].filter(Boolean).join(" · "),
     sections: [
-      [
-        { action: "member-note", label: "Note" },
-        { action: "member-terminal", label: "Terminal" },
-        { action: "change-role", label: "Change role…", ...(m.role ? { hint: m.role } : {}) },
-        replace,
-        remove,
-      ],
-      ...agentSections(a, { note: false, killExtra: " It also leaves the chat." }),
+      [{ action: "member-terminal", label: "Open agent" }, { action: "member-note", label: "Agent note" }],
+      [{ action: "change-role", label: "Change role…", ...(m.role ? { hint: m.role } : {}) }, replace, remove],
+      [{ action: "agent-details", label: "Agent details…", hint: "account, name, kill" }],
     ],
   };
+}
+
+/** A member's agent menu, from its Agent details…: the same agent menu as everywhere, Kill taking it out of the chat too. */
+export function memberAgentMenu(m: { handle: string }, a: AgentTarget): Menu {
+  return { title: a.name, sub: `${KIND[a.kind]} · @${m.handle} in this chat`, sections: agentSections(a, { note: false, killExtra: " It also leaves the chat." }) };
 }

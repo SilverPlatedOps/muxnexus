@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { NoteSummary, SessionInfo } from "../src/shared/protocol";
-import { globalHits } from "../src/client/global-search";
+import { globalHits, recentHits, type GlobalHit } from "../src/client/global-search";
 
 const sessions: SessionInfo[] = [
   { id: "$1", name: "raw-work", customName: "[Work] Banner", attached: 0, windows: [
@@ -38,4 +38,14 @@ test("search uses display names but preserves actual navigation targets", () => 
 test("search treats punctuation as literal text and tolerates whitespace", () => {
   expect(globalHits(sessions, notes, "  [WORK]   Banner ").length).toBe(4);
   expect(globalHits(sessions, notes, "<script>")).toEqual([]);
+});
+
+test("an empty search shows what was opened lately, in that order; none left means everything", () => {
+  const all = [
+    { kind: "workspace", key: "workspace:a", title: "A", detail: "", session: "a" },
+    { kind: "workspace", key: "workspace:b", title: "B", detail: "", session: "b" },
+  ] as GlobalHit[];
+  expect(recentHits(all, ["workspace:b", "workspace:gone", "workspace:a"])!.map((h) => h.key)).toEqual(["workspace:b", "workspace:a"]);
+  expect(recentHits(all, ["workspace:gone"])).toBeNull();
+  expect(recentHits(all, [])).toBeNull();
 });

@@ -7,15 +7,15 @@ import { bar, formatReset, kindLabel, windowTone } from "./usage";
 /**
  * "Move to...": carry the conversation a tab holds to another account.
  *
- * The modal asks two questions in one screen -- how to carry it, and where to --
- * because the answer to the second depends on the cost of the first. A resume
+ * The modal asks where to, with each account's quota beside it, because the answer
+ * depends on the cost of the move. A resume
  * re-reads the whole transcript once on arrival, so moving a large conversation
  * to an account that is nearly spent defeats the move; the quota bars sit beside
  * the targets so that is visible before the click rather than after it.
  *
- * Only Resume is built. Hand off (summarise, carry a file, start fresh) is shown
- * disabled rather than hidden: it is half of the design and its absence is worth
- * stating on screen.
+ * Only Resume is built, so the modal asks only where to: a Hand off card (summarise,
+ * carry a file, start fresh) stood beside it, disabled, and was one more thing to
+ * read on every move. It comes back when it is built.
  */
 
 export interface MoveActions {
@@ -107,18 +107,7 @@ export function openMove(
   head.append(x);
   box.append(head);
 
-  box.append(el("div", "move-cap", "CARRY"));
-  const carry = el("div", "move-carry");
-  const resume = el("div", "move-opt sel");
-  resume.append(el("span", "move-opt-name", "Resume"));
-  resume.append(el("span", "move-opt-note", "the whole conversation, re-read once on arrival"));
-  const hand = el("div", "move-opt off");
-  hand.append(el("span", "move-opt-name", "Hand off"));
-  hand.append(el("span", "move-opt-note", "summarise into a file — not built yet"));
-  carry.append(resume, hand);
-  box.append(carry);
-
-  box.append(el("div", "move-cap", "TO"));
+  box.append(el("div", "move-cap", "RESUME ON"));
   const pick = defaultTarget(list);
   for (const t of list) {
     const row = el("div", `urow${t.here ? " off" : ""}${t.label === pick ? " pick" : ""}`);

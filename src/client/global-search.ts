@@ -50,6 +50,21 @@ export function globalHits(sessions: readonly SessionInfo[], notes: readonly Not
   return hits.sort((a, b) => order[a.kind] - order[b.kind]);
 }
 
+const RECENT_KEY = "muxnexus.search-recent";
+const RECENT_MAX = 5;
+/** What was last opened from search, newest first, by hit key: kept in this browser. */
+function recentKeys(): string[] {
+  try { const v = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]"); return Array.isArray(v) ? v.filter((k) => typeof k === "string") : []; } catch { return []; }
+}
+function rememberRecent(key: string): void {
+  try { localStorage.setItem(RECENT_KEY, JSON.stringify([key, ...recentKeys().filter((k) => k !== key)].slice(0, RECENT_MAX))); } catch { /* private mode: no recents */ }
+}
+/** An empty search: the recently opened that still exist, or null when there are none (then everything shows). */
+export function recentHits(all: readonly GlobalHit[], keys: readonly string[]): GlobalHit[] | null {
+  const found = keys.map((k) => all.find((h) => h.key === k)).filter((h): h is GlobalHit => !!h);
+  return found.length ? found : null;
+}
+
 export interface GlobalSearchHost {
   sessions(): readonly SessionInfo[];
   requestNotes(): boolean;
@@ -76,6 +91,9 @@ export function createGlobalSearch(host: GlobalSearchHost) {
   let chatError = "";
   let chatNext: number | undefined;
   let chatTimer: ReturnType<typeof setTimeout> | undefined;
+  /** An empty search shows the recently opened; Show all lists everything, as typing does. */
+  let showAll = false;
+  let recentMode = false;
   const dialog = document.createElement("dialog");
   dialog.className = "global-search";
   dialog.setAttribute("aria-labelledby", "global-search-title");
@@ -139,6 +157,8 @@ export function createGlobalSearch(host: GlobalSearchHost) {
   function choose(index: number) {
     const hit = hits[index];
     if (!hit) return;
+    // Only what an empty search lists can come back as recent: chats are found by the server, on a query.
+    if (hit.kind === "workspace" || hit.kind === "tab" || hit.kind === "note") rememberRecent(hit.key);
     dismiss(false);
     host.open(hit);
   }
@@ -192,10 +212,21 @@ export function createGlobalSearch(host: GlobalSearchHost) {
     if (!dialog.open) return;
     const oldKey = hits[selected]?.key;
     hits = [...(scope ? [] : globalHits(host.sessions(), notes, input.value)), ...chatHits];
+    const recent = !scope && !showAll && !input.value.trim() ? recentHits(hits, recentKeys()) : null;
+    const total = hits.length;
+    recentMode = recent !== null;
+    if (recent) hits = recent;
     list.replaceChildren();
     let group = "";
+    if (recentMode) {
+      const heading = document.createElement("div");
+      heading.className = "global-search-group";
+      heading.setAttribute("role", "presentation");
+      heading.textContent = "Recent";
+      list.append(heading);
+    }
     hits.forEach((hit, i) => {
-      if (group !== hit.kind) {
+      if (!recentMode && group !== hit.kind) {
         group = hit.kind;
         const heading = document.createElement("div");
         heading.className = "global-search-group";
@@ -220,6 +251,15 @@ export function createGlobalSearch(host: GlobalSearchHost) {
       row.onclick = () => choose(i);
       list.append(row);
     });
+    if (recentMode) {
+      const all = document.createElement("button");
+      all.type = "button";
+      all.className = "global-search-more";
+      all.textContent = `Show all (${total})`;
+      all.onmousedown = (e) => e.preventDefault();
+      all.onclick = () => { showAll = true; paint(); };
+      list.append(all);
+    }
     if (chatNext !== undefined) {
       const more = document.createElement("button");
       more.type = "button";
@@ -231,7 +271,8 @@ export function createGlobalSearch(host: GlobalSearchHost) {
     }
     const chats = chatState === "loading" ? " · Searching chats…" : chatState === "error" ? ` · Chat search failed: ${chatError}` : "";
     const empty = !hits.length && chatState !== "loading" && input.value.trim() ? " · No matches" : "";
-    status.textContent = `${hits.length} result${hits.length === 1 ? "" : "s"}${!scope && loading ? " · Loading notes…" : !scope && !available ? " · Notes unavailable: reconnect and reopen search" : ""}${chats}${empty}`;
+    const notesState = !scope && loading ? " · Loading notes…" : !scope && !available ? " · Notes unavailable: reconnect and reopen search" : "";
+    status.textContent = recentMode ? `Recent · type to search everything${notesState}` : `${hits.length} result${hits.length === 1 ? "" : "s"}${notesState}${chats}${empty}`;
     select(Math.max(0, hits.findIndex((h) => h.key === oldKey)));
   }
 
@@ -257,6 +298,7 @@ export function createGlobalSearch(host: GlobalSearchHost) {
       previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       input.value = "";
       selected = 0;
+      showAll = false;
       hits = [];
       notes = [];
       dialog.showModal();

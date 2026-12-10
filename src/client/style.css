@@ -2230,6 +2230,16 @@ button.chat-name:hover { text-decoration: underline dotted var(--muted); text-un
 .chat-head .chat-agent-bar::-webkit-scrollbar { display: none; }
 .chat-agent-handle { font-weight: 600; }
 .chat-head .chat-name { flex: none; max-width: 28ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The name over a line of who is in the room; the whole is the way into Chat info. */
+.chat-head .chat-name { display: flex; flex-direction: column; justify-content: center; line-height: 1.2; }
+.chat-name-text, .chat-name-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.chat-name-sub { color: var(--muted); font-size: 11px; font-weight: 400; }
+.chat-details-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.chat-details-head .chat-member-add { width: auto; }
+.chat-advanced { margin-top: 14px; }
+.chat-advanced > summary { cursor: pointer; color: var(--muted); font-size: 12px; padding: 6px 0; }
+.chat-advanced[open] > summary { color: var(--fg); }
+.chat-advanced .chat-context-advanced { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
 .chat-agent-state.working { color: var(--accent); }
 .chat-details-toggle, .chat-notes-toggle, .chat-round-pill { flex: none; height: 28px; padding: 0 10px; border: 1px solid transparent; border-radius: 6px; background: none; color: var(--muted); font: 500 12px var(--mono); cursor: pointer; white-space: nowrap; }
 .chat-details-toggle:hover, .chat-details-toggle.on, .chat-notes-toggle:hover, .chat-notes-toggle.on { color: var(--fg-strong); background: var(--hover); border-color: var(--edge); }
@@ -2315,7 +2325,7 @@ button.chat-name:hover { text-decoration: underline dotted var(--muted); text-un
 /* A narrow header keeps Find, Settings and ⋯ in reach: Notes is in Settings and in ⋯, the mode is in Settings. */
 .chat-pane { container: chat-pane / inline-size; }
 @container chat-pane (max-width: 560px) {
-  .chat-head .chat-notes-toggle, .chat-details-mode { display: none; }
+  .chat-head .chat-notes-toggle, .chat-head .chat-details-toggle { display: none; }
   /* The name first; the agent switches get what's left. */
   .chat-head .chat-name { flex: 0 1 auto; }
   .chat-head .chat-agent-bar { flex: 1 1 0; }
@@ -2531,6 +2541,9 @@ select.na-input:disabled { color: var(--dim); }
 .conv-status-value { min-width: 0; overflow-wrap: anywhere; }
 .conv-status-dim { color: var(--dim); font-size: 11.5px; }
 .conv-status-move { margin-top: 8px; }
+.conv-status-group { margin: 14px 0 0; color: var(--dim); font-size: 11px; font-weight: 600; }
+.conv-status-group:first-child { margin-top: 0; }
+.conv-plan-fold > summary { cursor: pointer; }
 .conv-plan { margin: 8px 0 0; padding: 0; list-style: none; }
 .conv-plan-item { display: flex; gap: 8px; padding: 4px 0; }
 .conv-plan-mark { flex: none; width: 14px; text-align: center; color: var(--dim); }
@@ -2931,3 +2944,53 @@ body.conv-mode { height: var(--app-height, 100%); }
   #top-solo .tab.solo :is(.pbadge, .mem-chip, .shared-checkout, .note-mark, .panes) { display: none; }
 }
 .conv-restart-work { margin: 6px 0 2px; padding-left: 16px; color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; }
+
+/* Settings: the three tab marks folded under one row. */
+.display-marks > summary { cursor: pointer; padding: 10px 0; color: var(--fg); }
+.display-marks[open] > summary { color: var(--fg-strong); }
+
+/* A group header's and a chat row's ⋯: on hover at a desk, always for a finger, which has no right-click. */
+.cat-more, .chat-row-more { flex: none; display: none; align-items: center; justify-content: center; width: 24px; height: 20px; margin-left: auto; border-radius: 4px; color: var(--muted); cursor: pointer; }
+.cat-more:hover, .chat-row-more:hover { background: var(--sel); color: var(--fg); }
+.cat-head:hover .cat-more, .chat-row:hover .chat-row-more, .cat-more.menu-open, .chat-row-more.menu-open { display: inline-flex; }
+.chat-row .label { flex: 1; min-width: 0; }
+@media (any-hover: none) {
+  .cat-more, .chat-row-more { display: inline-flex; width: 36px; height: 32px; }
+}
+
+/* A tablet, or a phone on its side: the sidebar and the notes beside the page left it a sliver (84px on an iPad
+   mini). There the panel lies over the page instead, from the sidebar's edge; the sidebar stays. */
+@media (min-width: 721px) and (max-width: 1059px) {
+  #layout.notes-open:not(.collapsed) { grid-template-columns: var(--sidebar) minmax(0, 1fr); }
+  #layout.notes-open:not(.collapsed) #notes-panel { position: fixed; top: 0; bottom: 0; right: 0; left: var(--sidebar); z-index: 25; width: auto; }
+  #layout.notes-open:not(.collapsed) #notes-grip { display: none; }
+}
+@media (min-width: 721px) and (max-width: 779px) {
+  #layout.collapsed.notes-open { grid-template-columns: minmax(0, 1fr); }
+  #layout.collapsed.notes-open #notes-panel { position: fixed; inset: 0; z-index: 25; width: auto; }
+}
+
+/* New agent: the options fold, its summary saying what they come to. */
+.na-options { margin: 4px 0 8px; }
+.na-options-head { display: flex; align-items: baseline; gap: 10px; cursor: pointer; padding: 6px 0; list-style: none; }
+.na-options-head::-webkit-details-marker { display: none; }
+.na-options-head::before { content: "▸"; color: var(--dim); }
+.na-options[open] > .na-options-head::before { content: "▾"; }
+.na-options-sum { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* A phone's menu: a sheet from the bottom edge, the screen's width, over a dimmed page, clear of the home indicator. */
+.pop-menu.sheet {
+  left: 0; right: 0; top: auto; bottom: 0; min-width: 0; max-width: none;
+  max-height: calc(100dvh - var(--safe-top) - 24px);
+  padding: 8px max(8px, var(--safe-right)) calc(8px + var(--safe-bottom)) max(8px, var(--safe-left));
+  border-radius: 14px 14px 0 0; border-width: 1px 0 0;
+  box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.4);
+  font-size: 14px;
+  animation: pop-sheet-up 0.16s ease-out;
+}
+.pop-menu.sheet .pop-item { height: 48px; min-height: 48px; }
+.pop-menu.sheet .pop-item.why { height: auto; }
+.pop-menu.sheet .pop-sub, .pop-menu.sheet .pop-hint, .pop-menu.sheet .pop-why { font-size: 12px; }
+.pop-cancel { display: block; width: 100%; height: 48px; margin-top: 8px; border: 0; border-radius: 10px; background: var(--hover); color: var(--fg-strong); font: inherit; cursor: pointer; }
+@keyframes pop-sheet-up { from { transform: translateY(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .pop-menu.sheet { animation: none; } }
