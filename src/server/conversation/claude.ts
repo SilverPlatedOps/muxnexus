@@ -582,7 +582,8 @@ function trust(texts: string[]): Card | null {
 
 const EXIT_TITLE = "Background work is running";
 const EXIT_ASK = "The following will stop when you exit:";
-const EXIT_FOOTER = "Enter to confirm · Esc to cancel";
+/** 2.1.341 writes its keys in lower case. */
+const EXIT_FOOTERS = ["Enter to confirm · Esc to cancel", "enter to confirm · esc to cancel"];
 const EXIT_OPTIONS = ["Exit and stop tasks", "Move to background and exit", "Stay"];
 
 /**
@@ -593,7 +594,7 @@ const EXIT_OPTIONS = ["Exit and stop tasks", "Move to background and exit", "Sta
  */
 export function exitDialog(texts: string[]): Card | null {
   const foot = footerOf(texts);
-  if (!foot || foot.text !== EXIT_FOOTER) return null;
+  if (!foot || !EXIT_FOOTERS.includes(foot.text)) return null;
   let end = foot.at;
   while (end > 0 && blank(texts[end - 1]!)) end--;
   const first = end - EXIT_OPTIONS.length;

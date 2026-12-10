@@ -27,7 +27,7 @@ import { createConversationHub } from "./conversation/hub";
 import { readPage } from "./conversation/reader";
 import { isSubscription, type Pusher } from "./push";
 import { createAgentWatch } from "./push-watch";
-import type { ConvItem } from "../shared/conversation";
+import type { ConvError, ConvItem } from "../shared/conversation";
 import { createChatStore, isChatId } from "./chat/store";
 import type { DockerReader } from "./docker";
 import type { MemoryReader, MemoryReading } from "./memory";
@@ -960,19 +960,27 @@ export function createServer(opts: ServerOptions): RunningServer {
           // Refuse rather than guess: without a stamp there is no transcript to
           // resume, and typing a bare `claude` would start an empty session over
           // the one the user meant to carry.
-          if (!win?.conversation) break;
+          // The phone said "Changing to…": a refusal is answered, never left silent.
+          const early = (error: ConvError) => send(ws, { t: "move-refused", session: m.session, id: m.id, profile: m.profile, error });
+          if (!win?.conversation) { early("no-agent"); break; }
           // Mid-turn, "/exit" would be queued as the agent's next prompt rather
           // than quitting it -- the same mistake as typing the resume itself.
           // An idle agent is quit for the user; a busy one is theirs to interrupt.
-          if (win.agent && win.agent.state !== "done") break;
+          if (win.agent && win.agent.state !== "done") { early("working"); break; }
+          if (m.stop !== undefined && !(Array.isArray(m.stop) && m.stop.length <= 50 && m.stop.every((w) => typeof w === "string" && w.length <= 1000))) {
+            return send(ws, { t: "error", message: "invalid move-window-to" });
+          }
           const dirs = opts.profiles ? opts.profiles() : [];
           const target = dirs.find((d) => profileLabel(d) === m.profile) ?? null;
-          await tmux.resumeIn(
+          const refused = await tmux.resumeIn(
             m.session,
             m.id,
             target === join(homedir(), ".claude") ? null : target,
             win.conversation,
+            () => conv.quitForMove(m.id, m.stop ?? null),
           );
+          // Background work to stop, or a Claude not at its prompt: the phone says so, and asks again with `stop`.
+          if (refused && !refused.ok) send(ws, { t: "move-refused", session: m.session, id: m.id, profile: m.profile, error: refused.error, ...("work" in refused ? { work: refused.work } : {}) });
           break;
         }
         case "new-session": {

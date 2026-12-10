@@ -9,7 +9,7 @@ import { createMenuActions, kindOf, type MenuExtra } from "./menu-actions";
 import type { MenuAction } from "./menus";
 import { onContextMenu, openMenu } from "./popover";
 import { createTabs } from "./tabs";
-import { openMove, targets } from "./move";
+import { openMove, openStopFirst, targets } from "./move";
 import { Connection } from "./socket";
 import { createTerminal, type TerminalView } from "./terminal";
 import { createSplit } from "./split";
@@ -20,7 +20,7 @@ import { crumb, tabLabel } from "./labels";
 import { applyPendingOrder, orderSatisfied } from "./reorder";
 import { badgedLabels, renderUsage, summaryWindow } from "./usage";
 import { followWorkspaces, memoryShown, offersViewSwitch, openDisplay, setWorkspaceView, workspaceView, type DeviceView, type DisplayHandle } from "./display";
-import { conversationWindow, TERMINAL_MESSAGES, withLocalActive } from "./conversation/model";
+import { CONV_ERROR, conversationWindow, TERMINAL_MESSAGES, withLocalActive } from "./conversation/model";
 import { createConversationView } from "./conversation/view";
 import { createReader, type Reader } from "./reader";
 import { memoryStore } from "./memory";
@@ -638,7 +638,7 @@ function changeAccount(session: string, id: string) {
     win,
     win.conversation,
     targets(usageSources, profileLabels, win.agent?.profile),
-    { moveTo: (wid, profile) => conn.send({ t: "move-window-to", session, id: wid, profile }) },
+    { moveTo: (wid, profile) => { conn.send({ t: "move-window-to", session, id: wid, profile }); sidebar.toast(`Changing to ${profile}…`); } },
     Date.now(),
   );
 }
@@ -1158,6 +1158,15 @@ const conn = new Connection(wsUrl, {
         // Subscribed here but unknown to the server (its file was lost): told again, quietly.
         if (pushKey && !pushOn) void currentSubscription().then((sub) => { if (sub) conn.send({ t: "push-subscribe", subscription: sub }); }).catch(() => {});
         break;
+      case "move-refused": {
+        const win = sessions.find((s) => s.name === m.session)?.windows.find((w) => w.id === m.id);
+        const name = win ? tabLabel(win) : m.session;
+        if (m.error === "background" && m.work?.length) {
+          const work = m.work;
+          openStopFirst(document.body, name, m.profile, work, () => conn.send({ t: "move-window-to", session: m.session, id: m.id, profile: m.profile, stop: work }));
+        } else sidebar.toast(`Account not changed: ${m.error === "working" ? "the agent is busy" : CONV_ERROR[m.error]}`);
+        break;
+      }
       case "push-result":
         if (m.ok) {
           const was = pushOn;

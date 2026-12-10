@@ -888,4 +888,8 @@ test("Claude's /exit with background work running is a card: the work, then Exit
     options: [{ index: 1, label: "Exit and stop tasks" }, { index: 2, label: "Move to background and exit", secondary: true }, { index: 3, label: "Stay" }],
     fingerprint: expect.any(String), selected: 1,
   });
+  // 2.1.341 writes its footer in lower case: the same card.
+  const now = claude("exit-background-341").dialog;
+  expect(now).toMatchObject({ kind: "exit", detail: "shell · Sleep 900 seconds in background", selected: 1 });
+  expect(now?.options.map((o) => o.label)).toEqual(["Exit and stop tasks", "Move to background and exit", "Stay"]);
 });

@@ -416,6 +416,7 @@ export const CONV_ERROR: Record<ConvError, string> = {
   background: "Background work would stop",
   "not-restarted": "Claude didn't come back: check Screen",
   options: "Claude was started with options the chat can't repeat: restart it at the desk",
+  "not-quit": "Claude didn't quit: check Screen",
 };
 
 /**

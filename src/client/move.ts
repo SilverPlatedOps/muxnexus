@@ -155,3 +155,39 @@ export function openMove(
   document.addEventListener("keydown", keys);
   host.append(back);
 }
+
+/**
+ * Changing the account quits Claude, and that stops the background work it runs: named as Claude named it, and stopped
+ * only on the user's word (the move is asked again with the work they saw). Restart's same question, for the move.
+ */
+export function openStopFirst(host: HTMLElement, name: string, profile: string, work: readonly string[], yes: () => void): void {
+  const back = el("div", "modal-back");
+  const box = el("div", "move");
+  box.setAttribute("role", "dialog");
+  box.setAttribute("aria-label", "Background work is running");
+  const head = el("div", "move-head");
+  head.append(el("span", "move-title", "Background work is running"), el("span", "move-sub", `${name} → ${profile}`));
+  const x = el("button", "icon-btn move-close", "✕");
+  (x as HTMLButtonElement).type = "button";
+  x.setAttribute("aria-label", "Close");
+  x.onclick = () => close();
+  head.append(x);
+  const list = el("ul", "conv-restart-work");
+  for (const w of work) list.append(el("li", undefined, w));
+  const foot = el("div", "na-foot");
+  const no = el("button", "chat-btn", "Cancel");
+  (no as HTMLButtonElement).type = "button";
+  no.onclick = () => close();
+  const go = el("button", "chat-btn pri", "Stop it and change account");
+  (go as HTMLButtonElement).type = "button";
+  go.onclick = () => { close(); yes(); };
+  foot.append(no, go);
+  box.append(head, el("div", "move-foot", "Changing the account quits Claude, and that stops this work:"), list, foot);
+  back.append(box);
+  const close = () => { back.remove(); document.removeEventListener("keydown", keys); };
+  back.onclick = (e) => { if (e.target === back) close(); };
+  function keys(e: KeyboardEvent) { if (e.key === "Escape") close(); }
+  document.addEventListener("keydown", keys);
+  host.append(back);
+  (no as HTMLButtonElement).focus();
+}

@@ -198,7 +198,7 @@ export type ClientMessage =
    * does (`personal`, `work`); the server resolves it to a config dir, so no
    * path crosses the wire.
    */
-  | { t: "move-window-to"; session: string; id: string; profile: string }
+  | { t: "move-window-to"; session: string; id: string; profile: string; stop?: string[] }
   /** Open window `id`'s note, giving it one if it has none; answered with `note`. */
   | { t: "note-open"; session: string; id: string }
   | { t: "note-save"; noteId: string; text: string }
@@ -662,6 +662,11 @@ export type ServerMessage =
   /** Git checkouts as `~/github/shop-api`, sorted by name. */
   | { t: "repos"; repos: string[] }
   | { t: "error"; message: string }
+  /**
+   * A `move-window-to` that didn't start: the tab's Claude wasn't quit. `background`: exiting would stop `work`,
+   * and the move is asked again with it as `stop` once the user agrees.
+   */
+  | { t: "move-refused"; session: string; id: string; profile: string; error: ConvError; work?: string[] }
   /** The answer to a `ping`. */
   | { t: "pong" }
   /** The server's push key (null: it sends no notifications); `on`, whether the device asked about is subscribed. */

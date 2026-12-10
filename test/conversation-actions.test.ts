@@ -1067,6 +1067,29 @@ describe("Restart", () => {
     expect(await restart(unread, "@1", "sess-1", null, null, FAST, "/home/me", async () => null)).toEqual({ ok: false, error: "options" });
   });
 
+  test("Change account quits Claude as Restart does: work named, stopped only once agreed; a shell is left to the move", async () => {
+    const { quitForMove } = await import("../src/server/conversation/actions");
+    const Q = { exitMs: 400, every: 5 };
+    const asked = tab({ work: true });
+    expect(await quitForMove(asked, "@1", null, Q)).toEqual({ ok: false, error: "background", work: WORK });
+    expect(asked.writes).toEqual(["paste /exit", "keys Enter", "keys 3"]);
+    const agreed = tab({ work: true });
+    expect(await quitForMove(agreed, "@1", WORK, Q)).toEqual({ ok: true });
+    expect(agreed.writes).toEqual(["paste /exit", "keys Enter", "keys 1"]);
+    const idle = tab();
+    expect(await quitForMove(idle, "@1", null, Q)).toEqual({ ok: true });
+    expect(idle.writes).toEqual(["paste /exit", "keys Enter"]);
+    // Mid-turn or a question up: refused, and nothing typed.
+    const busy = tab({ agent: { state: "running", since: Math.floor(Date.now() / 1000) } });
+    expect(await quitForMove(busy, "@1", null, Q)).toEqual({ ok: false, error: "working" });
+    const asking = tab({ screen: raw("claude-bash-permission") });
+    expect(await quitForMove(asking, "@1", null, Q)).toEqual({ ok: false, error: "waiting" });
+    for (const t of [busy, asking]) expect(t.writes).toEqual([]);
+    // Already a shell: nothing to quit here.
+    const shell = { ...tab(), isShell: async () => true };
+    expect(await quitForMove(shell, "@1", null, Q)).toBeNull();
+  });
+
   test("a resume typed that starts no Claude is said, not taken for a restart", async () => {
     const t = tab({ comesBack: false });
     expect(await restart(t, "@1", "sess-1", null, null, FAST, "/home/me", plain)).toEqual({ ok: false, error: "not-restarted" });

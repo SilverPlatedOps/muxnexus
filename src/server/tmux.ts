@@ -856,12 +856,13 @@ export class Tmux {
    * the account it left. A fork writes a new session under the current config
    * dir and leaves the original file as it was.
    */
-  async resumeIn(
+  async resumeIn<R extends { ok: boolean }>(
     session: string,
     id: string,
     configDir: string | null,
     conversation: ConversationInfo,
-  ): Promise<void> {
+    quit?: () => Promise<R | null>,
+  ): Promise<R | void> {
     const target = await this.windowTarget(session, id);
     // Settled before anything is quit: an agent stopped for a resume that cannot
     // run is a tab lost for nothing.
@@ -873,6 +874,10 @@ export class Tmux {
     // pane what is in the foreground rather than the hook stamp -- a pane whose
     // agent started before the hook existed carries no stamp at all, and that
     // is exactly the pane this used to type straight into.
+    // `quit` first (Claude quit as Restart quits it: background work named, stopped only once agreed); its refusal
+    // is the answer, and nothing is typed. A plain `/exit` where it has none to quit.
+    const quitting = quit && !(await this.isShell(target)) ? await quit() : null;
+    if (quitting && !quitting.ok) return quitting;
     if (!(await this.isShell(target))) {
       await this.type(target, "/exit");
       if (!(await this.waitForShell(target))) {

@@ -331,7 +331,7 @@ const EXIT_MS = 10_000;
 const START_MS = 45_000;
 const RESTART_POLL_MS = 200;
 
-type RestartTmux = ConvTmux & Pick<Tmux, "isShell" | "type" | "capturePane">;
+export type RestartTmux = ConvTmux & Pick<Tmux, "isShell" | "type" | "capturePane">;
 
 /** Options Restart starts Claude with again as it was started: they take a value, several, or none. */
 const ONE_VALUE = new Set(["--model", "--permission-mode", "--effort", "--fallback-model", "--settings", "--setting-sources", "--mcp-config", "--agent", "--append-system-prompt", "--system-prompt"]);
@@ -390,6 +390,57 @@ export async function argvOf(pid: number): Promise<string[] | null> {
 export type RestartResult = { ok: true } | Refusal | { ok: false; error: "background"; work: string[] };
 
 /**
+ * `/exit` typed into an idle Claude, and its shell back: what Restart and Change account both begin with. Only from an
+ * empty prompt with no dialog up. Exiting stops background work, and with any Claude asks first: it is told Stay, and
+ * the work it named comes back (`background`) for the user to see. Asked again with `stop` (the work they saw), the same
+ * question is answered Exit and stop tasks; work that changed since is shown anew. Never Move to background: that keeps
+ * the whole session running outside the tab (`claude attach`), and a resume beside it would be two Claudes on one
+ * transcript. `late`: the refusal when the shell doesn't come back in time.
+ */
+async function quitClaude(
+  tmux: RestartTmux, b: Bound, stop: string[] | null, timing: { exitMs: number; every: number }, late: ConvError,
+): Promise<RestartResult> {
+  // Typed into a dialog its letters would be keys; over a draft, part of it.
+  const typed = await guarded(tmux, b, onPane("claude", (r) =>
+    r.dialog || r.unrecognised ? "waiting" : r.working ? "working" : r.draft !== "empty" ? "draft" : { write: { paste: "/exit" } }));
+  if (!typed.ok) return typed;
+  const sent = await submit(tmux, b, "claude", "/exit");
+  if (!sent.ok) return sent;
+  const deadline = Date.now() + timing.exitMs;
+  let stopped = false;
+  for (;;) {
+    await Bun.sleep(timing.every);
+    if (await tmux.isShell(b.pane)) return { ok: true };
+    if (Date.now() > deadline) return refuse(late);
+    if (stopped) continue;
+    const ansi = await tmux.capturePane(b.pane).catch(() => null);
+    const card = ansi === null ? null : adapterFor("claude").readPane(ansi).dialog;
+    if (card?.kind !== "exit") continue;
+    const work = card.detail ? card.detail.split("\n") : [];
+    const agreed = stop !== null && stop.join("\n") === work.join("\n");
+    // Either answer only to the question as read.
+    const r = await guarded(tmux, b, onPane("claude", (x) => (x.dialog?.fingerprint === card.fingerprint ? { write: { keys: [agreed ? "1" : "3"] } } : "waiting")));
+    if (!r.ok) return r;
+    if (!agreed) return { ok: false, error: "background", work };
+    stopped = true;
+  }
+}
+
+/**
+ * Change account's first step: the tab's Claude quit as Restart quits it, so background work is named and stopped
+ * only once agreed. Null when there is no stamped Claude to quit (a shell already, or an agent from before the hook):
+ * the move then types its own `/exit`, as it always has.
+ */
+export async function quitForMove(
+  tmux: RestartTmux, windowId: string, stop: string[] | null, timing = { exitMs: EXIT_MS, every: RESTART_POLL_MS },
+): Promise<RestartResult | null> {
+  const info = await tmux.agentOfWindow(windowId);
+  if (!info || info.kind !== "claude" || (await tmux.isShell(info.paneId))) return null;
+  if ((await believedState(info)) === "running") return refuse("working");
+  return quitClaude(tmux, bound(windowId, info), stop, timing, "not-quit");
+}
+
+/**
  * Claude quit and started again in its tab, in the same conversation: `/exit`, then `claude --resume <transcript>`,
  * as at the desk, so an update installed (`Restart to update`) runs. A plain resume keeps the session id, so the
  * phone keeps the conversation. Only from an idle, empty prompt. Under the profile the agent ran with: its stamp's
@@ -417,31 +468,8 @@ export async function restart(
   const argv = info.pid ? await argsOf(info.pid).catch(() => null) : null;
   const options = argv ? relaunchOptions(argv) : null;
   if (!options) return refuse("options");
-  const b = bound(windowId, info);
-  // Typed into a dialog its letters would be keys; over a draft, part of it.
-  const typed = await guarded(tmux, b, onPane("claude", (r) =>
-    r.dialog || r.unrecognised ? "waiting" : r.working ? "working" : r.draft !== "empty" ? "draft" : { write: { paste: "/exit" } }));
-  if (!typed.ok) return typed;
-  const sent = await submit(tmux, b, "claude", "/exit");
-  if (!sent.ok) return sent;
-  const deadline = Date.now() + timing.exitMs;
-  let stopped = false;
-  for (;;) {
-    await Bun.sleep(timing.every);
-    if (await tmux.isShell(info.paneId)) break;
-    if (Date.now() > deadline) return refuse("not-restarted");
-    if (stopped) continue;
-    const ansi = await tmux.capturePane(info.paneId).catch(() => null);
-    const card = ansi === null ? null : adapterFor("claude").readPane(ansi).dialog;
-    if (card?.kind !== "exit") continue;
-    const work = card.detail ? card.detail.split("\n") : [];
-    const agreed = stop !== null && stop.join("\n") === work.join("\n");
-    // Either answer only to the question as read.
-    const r = await guarded(tmux, b, onPane("claude", (x) => (x.dialog?.fingerprint === card.fingerprint ? { write: { keys: [agreed ? "1" : "3"] } } : "waiting")));
-    if (!r.ok) return r;
-    if (!agreed) return { ok: false, error: "background", work };
-    stopped = true;
-  }
+  const quit = await quitClaude(tmux, bound(windowId, info), stop, timing, "not-restarted");
+  if (!quit.ok) return quit;
   const dir = info.configDir && resolve(info.configDir) !== resolve(home, ".claude") ? info.configDir : null;
   const prefix = dir ? `CLAUDE_CONFIG_DIR=${shellQuote(dir)} ` : "env -u CLAUDE_CONFIG_DIR ";
   await tmux.type(info.paneId, `${prefix}${["claude", ...options.map(shellQuote), "--resume", shellQuote(transcript)].join(" ")}`);

@@ -7,7 +7,7 @@ import type { Card, GenericKey, Live } from "../../shared/conversation";
 import type { ServerMessage } from "../../shared/protocol";
 import { believedState, type Tmux, type WindowAgentInfo } from "../tmux";
 import { adapterFor } from "./adapter";
-import { afterStop, answer, conversationOf, cycleMode, pressKey, restart, screenNow, sendText, stop, stoppedSince, type Attached } from "./actions";
+import { afterStop, answer, conversationOf, cycleMode, pressKey, quitForMove, restart, screenNow, sendText, stop, stoppedSince, type Attached } from "./actions";
 import { aroundPrompt } from "./claude";
 import { paneLines } from "./pane";
 import { changesIn, diffOf } from "./changes";
@@ -465,6 +465,11 @@ export function createConversationHub({ tmux: given, pollMs = 1000 }: { tmux: Hu
       } catch (e) {
         failed(ws, req, e);
       }
+    },
+
+    /** Change account's first step, in the tab's lane: its Claude quit as Restart quits it (null: none to quit). */
+    quitForMove(windowId: string, stop: string[] | null) {
+      return inLane(windowId, () => quitForMove(tmux, windowId, stop));
     },
 
     /** Claude quit and resumed in its tab; its own pane is watched meanwhile, so a question it asks shows. */

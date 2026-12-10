@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { checkoutOf, orderSessions, swapPlan, Tmux, TmuxError, windowLabel } from "../src/server/tmux";
@@ -665,6 +665,25 @@ describe("Tmux.resumeIn", () => {
     await expect(tmux.resumeIn("move", s.windows[0].id, null, gone)).rejects.toThrow(/transcript/);
     const screen = await tmux.run(["capture-pane", "-p", "-t", "=move:"]);
     expect(screen).not.toContain("--resume");
+  });
+
+  test("an agent the quit step refuses to leave (background work to stop) is the answer, and nothing is typed", async () => {
+    await tmux.run(["new-session", "-d", "-s", "move", "-x", "80", "-y", "24", "cat"]);
+    const [s] = await tmux.listSessions();
+    const transcript = join(tmpdir(), `mxn-move-${process.pid}.jsonl`);
+    writeFileSync(transcript, "{}\n");
+    try {
+      const refusal = { ok: false as const, error: "background", work: ["shell · Sleep 900 seconds in background"] };
+      let asked = 0;
+      const r = await tmux.resumeIn("move", s.windows[0].id, null, { sessionId: "f1", transcriptPath: transcript }, async () => { asked++; return refusal; });
+      expect(r).toEqual(refusal);
+      expect(asked).toBe(1);
+      const screen = await tmux.run(["capture-pane", "-p", "-t", "=move:"]);
+      expect(screen).not.toContain("/exit");
+      expect(screen).not.toContain("--resume");
+    } finally {
+      rmSync(transcript, { force: true });
+    }
   });
 });
 

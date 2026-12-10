@@ -87,7 +87,9 @@ export type ConvError = "another-conversation" | "prompt-changed" | "waiting" | 
    * Restart: words in the prompt at the desk; work that exiting would stop (`work` names it); Claude not back;
    * Claude started with options Restart can't repeat.
    */
-  | "draft" | "background" | "not-restarted" | "options";
+  | "draft" | "background" | "not-restarted" | "options"
+  /** Change account: Claude didn't quit, so nothing was resumed. */
+  | "not-quit";
 export type GenericKey = "1" | "2" | "3" | "4" | "5" | "Enter" | "Escape" | "Up" | "Down" | "Tab";
 
 /**
