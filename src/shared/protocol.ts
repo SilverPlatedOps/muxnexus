@@ -211,6 +211,8 @@ export type ClientMessage =
    * absent, as from a page loaded before it existed, it counts as in view.
    */
   | { t: "system"; on: boolean; list?: boolean }
+  /** TEMPORARY: a touch screen's sizes, logged (app.ts reportViewport). */
+  | { t: "viewport"; v: Record<string, string | number | boolean> }
   /** Whether this browser shows memory on its tabs: answered with `memory` while on. */
   | { t: "memory"; on: boolean }
   /** The user saw the urgent nudge for this episode. */

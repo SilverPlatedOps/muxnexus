@@ -893,6 +893,14 @@ export function createServer(opts: ServerOptions): RunningServer {
         case "push-unsubscribe":
           if (typeof m.endpoint === "string") opts.push?.remove(m.endpoint);
           return send(ws, { t: "push-result", ok: true, on: false });
+        case "viewport": {
+          // TEMPORARY (app.ts reportViewport): numbers only, a line in the log, nothing kept.
+          const v = m.v;
+          const fine = v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).length <= 40
+            && Object.entries(v).every(([k, x]) => k.length <= 20 && (typeof x === "number" || typeof x === "boolean" || (typeof x === "string" && x.length <= 20)));
+          if (fine) console.log(`viewport ${JSON.stringify(v)}`);
+          return;
+        }
         case "system":
           if (typeof m.on !== "boolean" || (m.list !== undefined && typeof m.list !== "boolean")) return send(ws, { t: "error", message: "invalid system" });
           ws.data.system = m.on;

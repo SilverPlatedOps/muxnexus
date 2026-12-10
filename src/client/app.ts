@@ -203,8 +203,11 @@ function onPhone(): boolean {
 }
 
 function setDrawer(open: boolean) {
+  const was = layout.classList.contains("drawer-open");
   layout.classList.toggle("drawer-open", open);
   overlay.hidden = !open;
+  // Its System line reads CPU and memory while the drawer shows (syncSystem); a closed one costs the phone nothing.
+  if (was !== open) syncSystem();
 }
 
 function showTerminal(on: boolean) {
@@ -967,9 +970,9 @@ for (const [tab, b] of Object.entries(overviewTabs)) {
 function syncSystem() {
   const panel = notes.open && notes.tab === "system";
   systemEl.hidden = !panel;
-  // The footer's CPU and memory line wants the cheap readings on a desktop;
+  // The footer's CPU and memory line wants the cheap readings on a desktop, and on a phone while its drawer is open;
   // the costly ones (Docker, the process list) still need the panel.
-  const on = panel || !onPhone();
+  const on = panel || !onPhone() || layout.classList.contains("drawer-open");
   // Docker is read only while its list shows: one line never shows it.
   const dockerOn = panel && !systemFolded && overviewTab === "docker";
   if (dockerOn !== dockerSent) {
@@ -1095,6 +1098,7 @@ const conn = new Connection(wsUrl, {
     memorySent = false;
     syncSystem();
     syncMemory();
+    reportViewport("open");
     // Conversation mode took its workspace from the page, not from the server: the list that follows is enough.
     // The tab it showed is asked for again: the server forgot it with the old socket.
     if (convMode) {
@@ -1485,6 +1489,44 @@ if (convMode && window.visualViewport) {
   vv.addEventListener("scroll", fit);
   fit();
 }
+
+/**
+ * TEMPORARY, until the gap under an iPhone's home-screen app is understood (remove with the server's `viewport` case):
+ * the sizes a touch screen gives the page, as numbers in the server's log. Sent on connecting, on a resize (the keyboard,
+ * a turn) and on coming back from the background; at most 40 a page.
+ */
+let viewportReports = 0;
+let viewportTimer: ReturnType<typeof setTimeout> | undefined;
+function reportViewport(why: string) {
+  if (!matchMedia("(pointer: coarse)").matches || viewportReports >= 40) return;
+  const probe = document.createElement("div");
+  probe.style.cssText = "position:fixed;top:0;bottom:0;left:0;width:1px;visibility:hidden;pointer-events:none;"
+    + "border-top:var(--safe-top) solid transparent;border-bottom:var(--safe-bottom) solid transparent";
+  document.body.append(probe);
+  const cs = getComputedStyle(probe);
+  const bottom = (sel: string) => { const e = document.querySelector(sel); return e ? Math.round(e.getBoundingClientRect().bottom) : -1; };
+  const vv = window.visualViewport;
+  const v: Record<string, string | number | boolean> = {
+    why,
+    standalone: matchMedia("(display-mode: standalone)").matches,
+    inner: innerHeight, outer: outerHeight, screen: screen.height, client: document.documentElement.clientHeight,
+    fixed: Math.round(probe.getBoundingClientRect().height),
+    vv: vv ? Math.round(vv.height) : -1, vvTop: vv ? Math.round(vv.offsetTop) : -1, scale: vv ? Math.round(vv.scale * 100) / 100 : -1,
+    safeTop: Math.round(parseFloat(cs.borderTopWidth)), safeBottom: Math.round(parseFloat(cs.borderBottomWidth)),
+    appHeight: document.documentElement.style.getPropertyValue("--app-height") || "-",
+    body: bottom("body"), layout: bottom("#layout"), sidebar: bottom("#sidebar"),
+    keyboard: document.documentElement.classList.contains("keyboard-up"), conv: convMode, drawer: layout.classList.contains("drawer-open"),
+  };
+  probe.remove();
+  if (conn.send({ t: "viewport", v })) viewportReports++;
+}
+window.visualViewport?.addEventListener("resize", () => {
+  clearTimeout(viewportTimer);
+  viewportTimer = setTimeout(() => reportViewport("resize"), 600);
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") setTimeout(() => reportViewport("visible"), 800);
+});
 
 conn.connect();
 // Added to a home screen the page has no reload: back from the background, a socket that closed meanwhile is
