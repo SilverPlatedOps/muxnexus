@@ -1502,7 +1502,18 @@ export function createServer(opts: ServerOptions): RunningServer {
   // would otherwise shell out to tmux and cmux every couple of seconds, and ask
   // the Keychain and the usage API every minute, for no one. A socket that
   // connects triggers its own read.
-  const timer = setInterval(() => { if (clients.size > 0) void poll(); }, opts.pollMs ?? 2000);
+  const timer = setInterval(() => { if (clients.size > 0) { void poll(); tidyMouse(); } }, opts.pollMs ?? 2000);
+  // A program gone with the mouse on (a crashed Claude): every movement over its pane would be typed at the shell.
+  // Only seen with someone connected, so only looked for then (Tmux.clearLeftoverMouse).
+  let tidying = false;
+  function tidyMouse() {
+    if (tidying) return;
+    tidying = true;
+    void tmux.clearLeftoverMouse()
+      .then((panes) => { if (panes.length > 0) console.log(`mouse switched off where a program left it on: ${panes.join(" ")}`); })
+      .catch(() => {})
+      .finally(() => { tidying = false; });
+  }
   // Checked four times an interval so that a read triggered by a connecting
   // socket moves the schedule rather than being followed moments later by the
   // timer's own.
@@ -1579,6 +1590,8 @@ export function createServer(opts: ServerOptions): RunningServer {
       open(ws) {
         clients.add(ws);
         void poll();
+        // The first of its two reads now: a page back from sleep, its mouse over a crashed agent's pane, waits one tick.
+        tidyMouse();
         // Reconnects are routine on a phone that slept; send what we already
         // know rather than making this client wait out the usage interval. Ask
         // again only if that is stale -- a read per reconnect is how the usage

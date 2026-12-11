@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { checkoutOf, orderSessions, swapPlan, Tmux, TmuxError, windowLabel } from "../src/server/tmux";
+import { checkoutOf, orderSessions, shellAtPrompt, swapPlan, Tmux, TmuxError, windowLabel } from "../src/server/tmux";
 import { waitFor } from "./helpers";
 
 const SOCKET = "cmux-viewer-test-tmux";
@@ -36,6 +36,75 @@ describe("Tmux.listPaneRoots", () => {
       expect(r.paneId).toMatch(/^%\d+$/);
       expect(Number.isInteger(r.pid) && r.pid > 1).toBe(true);
     }
+  });
+});
+
+describe("shellAtPrompt", () => {
+  test("a shell holding its terminal alone is at its prompt", () => {
+    expect(shellAtPrompt(100, [{ pid: 100, pgid: 100, tpgid: 100 }, { pid: 7, pgid: 7, tpgid: -1 }])).toBe(true);
+  });
+
+  test("a program it runs holds the terminal: not at its prompt", () => {
+    expect(shellAtPrompt(100, [{ pid: 100, pgid: 100, tpgid: 200 }, { pid: 200, pgid: 200, tpgid: 200 }])).toBe(false);
+  });
+
+  test("a script running a program shares the script's group: not a prompt", () => {
+    expect(shellAtPrompt(100, [{ pid: 100, pgid: 100, tpgid: 100 }, { pid: 101, pgid: 100, tpgid: 100 }])).toBe(false);
+  });
+
+  test("a process gone, or not leading its group, is no prompt", () => {
+    expect(shellAtPrompt(100, [])).toBe(false);
+    expect(shellAtPrompt(100, [{ pid: 100, pgid: 90, tpgid: 90 }])).toBe(false);
+  });
+});
+
+describe("Tmux.clearLeftoverMouse", () => {
+  const flag = (pane: string) => tmux.run(["display-message", "-p", "-t", pane, "#{mouse_any_flag}"]).then((s) => s.trim());
+  /** A pane whose program asked for every mouse movement, as Claude does, then left `then` running. */
+  const mouseLeftOn = async (then = "") => {
+    await tmux.newSession("work");
+    const pane = (await tmux.run(["display-message", "-p", "-t", "=work:", "#{pane_id}"])).trim();
+    // Typed again until it lands: a shell still reading its rc files can drop what is typed at it.
+    await waitFor(async () => {
+      await tmux.run(["send-keys", "-t", pane, `printf '\\033[?1003h\\033[?1006h'${then}`, "Enter"]);
+      return (await waitFor(async () => (await flag(pane)) === "1", 1000, "mouse on").catch(() => false));
+    }, 5000, "mouse left on");
+    return pane;
+  };
+
+  test("returns [] when no server is running", async () => {
+    expect(await tmux.clearLeftoverMouse()).toEqual([]);
+  });
+
+  test("switches it off at a shell's prompt on the second read, once", async () => {
+    const pane = await mouseLeftOn();
+    expect(await tmux.clearLeftoverMouse()).toEqual([]);
+    expect(await flag(pane)).toBe("1");
+    expect(await tmux.clearLeftoverMouse()).toEqual([pane]);
+    await waitFor(async () => (await flag(pane)) === "0", 2000, "mouse off");
+    expect(await tmux.run(["display-message", "-p", "-t", pane, "#{mouse_sgr_flag}"])).toBe("0\n");
+    expect(await tmux.clearLeftoverMouse()).toEqual([]);
+  });
+
+  test("leaves a program the shell runs alone", async () => {
+    const pane = await mouseLeftOn("; cat");
+    await waitFor(async () => (await tmux.run(["display-message", "-p", "-t", pane, "#{pane_current_command}"])).trim() === "cat", 2000, "cat running");
+    expect(await tmux.clearLeftoverMouse()).toEqual([]);
+    expect(await tmux.clearLeftoverMouse()).toEqual([]);
+    expect(await flag(pane)).toBe("1");
+  });
+
+  test("leaves a script running a program alone, though tmux names it a shell", async () => {
+    await tmux.newSession("work");
+    const pane = (await tmux.run(["display-message", "-p", "-t", "=work:", "#{pane_id}"])).trim();
+    await waitFor(async () => {
+      await tmux.run(["send-keys", "-t", pane, `bash -c "printf '\\033[?1003h'; cat; true"`, "Enter"]);
+      return (await waitFor(async () => (await flag(pane)) === "1", 1000, "mouse on").catch(() => false));
+    }, 5000, "script's mouse on");
+    expect((await tmux.run(["display-message", "-p", "-t", pane, "#{pane_current_command}"])).trim()).toBe("bash");
+    expect(await tmux.clearLeftoverMouse()).toEqual([]);
+    expect(await tmux.clearLeftoverMouse()).toEqual([]);
+    expect(await flag(pane)).toBe("1");
   });
 });
 

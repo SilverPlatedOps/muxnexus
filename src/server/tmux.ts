@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Aditya Wirya Darma. Additional terms: see NOTICE.
 
-import { existsSync } from "node:fs";
+import { closeSync, constants, existsSync, openSync, writeSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
@@ -129,6 +129,48 @@ async function codexArgsUnder(root: number): Promise<string> {
     for (const p of procs) if (!seen.has(p.pid) && seen.has(p.ppid)) { seen.add(p.pid); grew = true; }
   }
   return procs.find((p) => seen.has(p.pid) && /(^|\/)codex(\s|$)/.test(p.args))?.args ?? "";
+}
+
+/** A shell, as tmux names a pane's command: a login shell's leading dash allowed. */
+const SHELL = /^-?(?:ba|z|fi|da|k|tc|c)?sh$/;
+
+/** Every mouse mode and encoding switched off: what a program that asked for the mouse writes on its way out. */
+export const MOUSE_OFF = "\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1015l";
+
+/** A process, its group, and its terminal's foreground group (-1 with none), as `ps` gives them. */
+export interface ProcessGroup { pid: number; pgid: number; tpgid: number }
+
+/**
+ * Whether a pane's own shell (`pid`, its root process) is back at its prompt: its group holds the terminal and
+ * nothing else is in that group. A program the shell runs is a job with a group of its own, and a script running
+ * one keeps it in the script's group, so neither reads as a prompt.
+ */
+export function shellAtPrompt(pid: number, procs: readonly ProcessGroup[]): boolean {
+  const root = procs.find((p) => p.pid === pid);
+  return root !== undefined && root.pgid === pid && root.tpgid === pid && !procs.some((p) => p.pid !== pid && p.pgid === pid);
+}
+
+/** Every process's group and foreground group, one `ps`; empty if it fails. */
+async function processGroups(): Promise<ProcessGroup[]> {
+  const p = Bun.spawn(["ps", "-A", "-o", "pid=,pgid=,tpgid="], { stdout: "pipe", stderr: "ignore" });
+  const out = await new Response(p.stdout).text();
+  await p.exited;
+  return out.split("\n").map((l) => /^\s*(\d+)\s+(\d+)\s+(-?\d+)\s*$/.exec(l)).filter((m): m is RegExpExecArray => m !== null)
+    .map((m) => ({ pid: Number(m[1]), pgid: Number(m[2]), tpgid: Number(m[3]) }));
+}
+
+/**
+ * Write to a pane's terminal as its program would, so tmux reads it as output: never as this process's
+ * controlling terminal, and never waiting on a full one. False when it could not.
+ */
+function writeTerminal(tty: string, data: string): boolean {
+  try {
+    const fd = openSync(tty, constants.O_WRONLY | constants.O_NOCTTY | constants.O_NONBLOCK);
+    try { writeSync(fd, data); } finally { closeSync(fd); }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** A pane's root process (`#{pane_pid}`), and the window it belongs to. */
@@ -536,6 +578,9 @@ export class Tmux {
   /** Turns and waits the hook marked no boundary for, as this server first saw them. */
   private seen = new FirstSeen();
 
+  /** Panes found at a prompt with the mouse on: read once (1), or switched off already (2). `clearLeftoverMouse`. */
+  private mouseLeft = new Map<string, 1 | 2>();
+
   private checkout(dir: string): string | null {
     let root = this.checkouts.get(dir);
     if (root === undefined) {
@@ -606,6 +651,53 @@ export class Tmux {
       if (windowId && paneId && server && Number.isInteger(n) && n > 0 && !roots.has(paneId)) roots.set(paneId, { windowId, paneId, pid: n, server });
     }
     return [...roots.values()];
+  }
+
+  /**
+   * Mouse reporting left on by a program that is gone. A crashed Claude leaves every movement reported, and with
+   * tmux's `mouse` off tmux hands each one to the pane, where the shell prints it: `35;27;13M`. Switched off for a
+   * pane whose shell has been at its prompt with the mouse on for two reads in a row, by writing to its terminal
+   * what the program would have written on its way out: the shell reads nothing, the screen keeps what it shows.
+   * Once a stretch: a pane is written to again only after its mouse has read off. Returns the panes switched off.
+   */
+  async clearLeftoverMouse(): Promise<string[]> {
+    let out: string;
+    try {
+      out = await this.run(["list-panes", "-a", "-F",
+        "#{pane_id}\t#{pane_pid}\t#{pane_tty}\t#{pane_dead}\t#{mouse_any_flag}#{mouse_button_flag}#{mouse_standard_flag}\t#{pane_current_command}"]);
+    } catch (e) {
+      if (e instanceof TmuxError && NO_SERVER.test(e.message)) {
+        this.mouseLeft.clear();
+        return [];
+      }
+      throw e;
+    }
+    // Once per pane: grouped tab sessions list the same panes again.
+    const on = new Map<string, { pid: number; tty: string }>();
+    for (const l of lines(out)) {
+      const [paneId, pid, tty, dead, flags, command] = l.split("\t");
+      const n = Number(pid);
+      if (!paneId || dead !== "0" || !flags?.includes("1") || !SHELL.test(command ?? "")) continue;
+      if (Number.isInteger(n) && n > 1 && /^\/dev\/(pts\/\d+|ttys\d+)$/.test(tty ?? "")) on.set(paneId, { pid: n, tty: tty! });
+    }
+    for (const id of this.mouseLeft.keys()) if (!on.has(id)) this.mouseLeft.delete(id);
+    if (on.size === 0) return [];
+    const procs = await processGroups();
+    const done: string[] = [];
+    for (const [id, pane] of on) {
+      if (!shellAtPrompt(pane.pid, procs)) {
+        this.mouseLeft.delete(id);
+        continue;
+      }
+      const seen = this.mouseLeft.get(id);
+      if (seen === undefined) this.mouseLeft.set(id, 1);
+      // A write that failed (a full terminal, say) is tried again at the next read.
+      else if (seen === 1 && writeTerminal(pane.tty, MOUSE_OFF)) {
+        this.mouseLeft.set(id, 2);
+        done.push(id);
+      }
+    }
+    return done;
   }
 
   /**
