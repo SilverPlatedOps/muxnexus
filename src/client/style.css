@@ -2900,6 +2900,15 @@ body.conv-mode { height: var(--app-height, 100%); }
 
 /* A phone's drawer is closed with its ✕: the desktop's hide-sidebar button has no use there. */
 @media (max-width: 720px) { #collapse { display: none; } }
+/* A phone's drawer has one header row: Workspaces | Chats beside Search everything and ✕. The app's name said nothing
+   there, and Next waiting is the title bar's ▷ (and the rows under it show who waits). */
+@media (max-width: 720px) {
+  #brand { gap: 0; padding-right: 4px; }
+  #brand > svg, #brand .word, #next-waiting { display: none; }
+  #global-search-open { width: 44px; height: 44px; }
+  #side-tabs { position: absolute; top: 5px; left: 10px; right: 98px; margin: 0; }
+  .side-tab { height: 36px; font-size: 13px; }
+}
 
 /* A phone's conversation view has one header row: the conversation's own (state, Next waiting, its menu) folds into
    the title bar. Next waiting and Find move up beside the menu, which opens the conversation's tools (app.ts).
