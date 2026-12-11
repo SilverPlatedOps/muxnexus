@@ -1099,6 +1099,7 @@ const conn = new Connection(wsUrl, {
     syncSystem();
     syncMemory();
     reportViewport("open");
+    refitShortViewport();
     // Conversation mode took its workspace from the page, not from the server: the list that follows is enough.
     // The tab it showed is asked for again: the server forgot it with the old socket.
     if (convMode) {
@@ -1497,27 +1498,38 @@ if (convMode && window.visualViewport) {
  */
 let viewportReports = 0;
 let viewportTimer: ReturnType<typeof setTimeout> | undefined;
-function reportViewport(why: string) {
-  if (!matchMedia("(pointer: coarse)").matches || viewportReports >= 40) return;
+/** A fixed box the page's height, with the safe areas (style.css --safe-top, --safe-bottom) as its borders. */
+function viewportProbe() {
   const probe = document.createElement("div");
   probe.style.cssText = "position:fixed;top:0;bottom:0;left:0;width:1px;visibility:hidden;pointer-events:none;"
     + "border-top:var(--safe-top) solid transparent;border-bottom:var(--safe-bottom) solid transparent";
   document.body.append(probe);
   const cs = getComputedStyle(probe);
+  const read = {
+    height: Math.round(probe.getBoundingClientRect().height),
+    safeTop: Math.round(parseFloat(cs.borderTopWidth)),
+    safeBottom: Math.round(parseFloat(cs.borderBottomWidth)),
+  };
+  probe.remove();
+  return read;
+}
+function reportViewport(why: string, extra: Record<string, string | number | boolean> = {}) {
+  if (!matchMedia("(pointer: coarse)").matches || viewportReports >= 40) return;
+  const probe = viewportProbe();
   const bottom = (sel: string) => { const e = document.querySelector(sel); return e ? Math.round(e.getBoundingClientRect().bottom) : -1; };
   const vv = window.visualViewport;
   const v: Record<string, string | number | boolean> = {
     why,
     standalone: matchMedia("(display-mode: standalone)").matches,
     inner: innerHeight, outer: outerHeight, screen: screen.height, client: document.documentElement.clientHeight,
-    fixed: Math.round(probe.getBoundingClientRect().height),
+    fixed: probe.height,
     vv: vv ? Math.round(vv.height) : -1, vvTop: vv ? Math.round(vv.offsetTop) : -1, scale: vv ? Math.round(vv.scale * 100) / 100 : -1,
-    safeTop: Math.round(parseFloat(cs.borderTopWidth)), safeBottom: Math.round(parseFloat(cs.borderBottomWidth)),
+    safeTop: probe.safeTop, safeBottom: probe.safeBottom,
     appHeight: document.documentElement.style.getPropertyValue("--app-height") || "-",
     body: bottom("body"), layout: bottom("#layout"), sidebar: bottom("#sidebar"),
     keyboard: document.documentElement.classList.contains("keyboard-up"), conv: convMode, drawer: layout.classList.contains("drawer-open"),
+    ...extra,
   };
-  probe.remove();
   if (conn.send({ t: "viewport", v })) viewportReports++;
 }
 window.visualViewport?.addEventListener("resize", () => {
@@ -1525,8 +1537,47 @@ window.visualViewport?.addEventListener("resize", () => {
   viewportTimer = setTimeout(() => reportViewport("resize"), 600);
 });
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") setTimeout(() => reportViewport("visible"), 800);
+  if (document.visibilityState === "visible") setTimeout(() => { reportViewport("visible"); refitShortViewport(); }, 800);
 });
+
+/**
+ * TEMPORARY, an experiment with the report above: an iPhone's home-screen app can open short, laid out as if the status
+ * bar took its strip, though the app runs under it, so an empty band is left at the bottom (measured: 793 of 852 tall,
+ * the status bar 59). Turning the phone puts it right until the next launch. Here two changes to the viewport tag, each
+ * put back at once, ask iOS to lay the page out again, the second only if the first did not; what each did goes to
+ * the log as a `refit` report. Only on a launch that is short by just the status bar, the keyboard down, unzoomed.
+ */
+let refits = 0;
+function refitShortViewport() {
+  const vv = window.visualViewport;
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="viewport"]');
+  if (!vv || !meta || refits >= 3 || !matchMedia("(display-mode: standalone)").matches) return;
+  const short = () => {
+    const gap = outerHeight - innerHeight;
+    return gap > 0 && Math.abs(gap - viewportProbe().safeTop) <= 1 && Math.abs(vv.scale - 1) < 0.01 && vv.height >= innerHeight - 1;
+  };
+  if (!short()) return;
+  refits++;
+  const content = meta.content;
+  const tries: [string, string][] = [
+    ["fit", content.replace("viewport-fit=cover", "viewport-fit=auto")],
+    ["height", `${content}, height=device-height`],
+  ];
+  const seen: Record<string, number> = { before: innerHeight };
+  const next = (i: number) => {
+    const [name, poke] = tries[i] ?? [];
+    if (!name || !poke || !short()) return reportViewport("refit", seen);
+    meta.content = poke;
+    requestAnimationFrame(() => {
+      meta.content = content;
+      setTimeout(() => {
+        seen[name] = innerHeight;
+        next(i + 1);
+      }, 300);
+    });
+  };
+  next(0);
+}
 
 conn.connect();
 // Added to a home screen the page has no reload: back from the background, a socket that closed meanwhile is
